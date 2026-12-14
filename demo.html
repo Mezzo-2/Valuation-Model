@@ -81,14 +81,18 @@
   .rail-item .ribbon { position: absolute; top: -9px; right: -6px; padding: 1px 5px; background: #e85435; border-radius: 2px; font-size: 10px; transform: rotate(-5deg); }
 
   .work {
+    --watch-width: 288px;
+    position: relative;
     display: grid;
-    grid-template-columns: 288px minmax(0, 1fr);
+    grid-template-columns: var(--watch-width) minmax(0, 1fr);
     gap: 12px;
     min-height: 0;
     padding: 12px;
     border-radius: 8px 0 0 4px;
     background: var(--bg);
   }
+  .work[data-modeling] { grid-template-columns: var(--watch-width) minmax(0, 1fr) clamp(300px, 24vw, 340px); }
+  .work[data-modeling][data-watch-collapsed] { grid-template-columns: minmax(0, 1fr) clamp(300px, 24vw, 340px); }
   .watch {
     display: flex;
     flex-direction: column;
@@ -98,6 +102,27 @@
     border-radius: 4px;
     background: linear-gradient(#3964e51f, #fff0 11.51%), #fff;
   }
+  .work[data-watch-collapsed] .watch { position: absolute; z-index: 2; top: 12px; left: 0; padding: 0; border: 0; background: transparent; }
+  .watch-content { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  .watch-toggle { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 4px; padding: 6px 8px; margin-bottom: 8px; border: 0; border-radius: 4px; background: #eef2ff; color: #3056cc; font-size: 12px; cursor: pointer; }
+  .watch-toggle:hover { background: #e4ebff; }
+  .watch-toggle .icon { transform: rotate(90deg); }
+  .work[data-watch-collapsed] .watch-toggle {
+    flex-direction: column;
+    gap: 3px;
+    width: 22px;
+    margin: 0;
+    padding: 8px 3px;
+    border: 1px solid #d7e1fa;
+    border-left: 0;
+    border-radius: 0 6px 6px 0;
+    background: #eaf0fe;
+    box-shadow: 1px 2px 5px #254ba31a;
+  }
+  .work[data-watch-collapsed] .watch-toggle span { writing-mode: vertical-rl; }
+  .work[data-watch-collapsed] .watch-toggle:hover { background: #dfe9ff; }
+  .work[data-watch-collapsed] .watch-toggle .icon { transform: rotate(-90deg); }
+  .watch-content[hidden], .watch-toggle[hidden], .valuation-progress-panel[hidden] { display: none; }
   .wtabs { display: flex; height: 32px; flex: none; align-items: stretch; }
   .wtabs > span { flex: 1; display: grid; place-items: center; border-radius: 4px; }
   .wtabs .on { color: var(--blue); font-weight: 600; background: #3964e50a; }
@@ -122,7 +147,7 @@
   .wfoot { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px; }
   .wfoot button, .follow { height: 32px; border: 1px solid var(--blue); color: var(--blue); background: transparent; border-radius: 4px; padding: 0 8px; white-space: nowrap; }
 
-  .detail { position: relative; min-width: 0; min-height: 0; }
+  .detail { position: relative; min-width: 0; min-height: 0; container-type: inline-size; }
   .main { height: 100%; overflow: auto; scrollbar-width: none; }
   .card { background: #fff; border-radius: 4px; }
   .quote {
@@ -171,7 +196,6 @@
   .tabs > span, .subtabs > span { height: 100%; display: inline-flex; align-items: center; position: relative; }
   .tabs .on, .subtabs .on { color: var(--blue); font-weight: 700; }
   .tabs .on::after, .subtabs .on::after { content: ""; position: absolute; inset: auto 0 0; height: 3px; border-radius: 4px 4px 0 0; background: var(--blue); }
-  .tabs .ai-pills { margin-left: 12px; }
   .ai-pills { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 4px 5px 4px 8px; border-radius: 8px; background: linear-gradient(105deg,#eee7fc,#e9f0ff); color: var(--heading); font-size: 12px; font-weight: 400; white-space: nowrap; }
   .ai-pills > span { padding: 3px 6px; margin-left: 4px; border-radius: 4px; background: #ffffffd9; }
   .review { padding: 20px 2px 0 0; }
@@ -186,9 +210,47 @@
   .dyn-h, .earn-h { display: flex; align-items: center; gap: 12px; }
   .earn-h { gap: 8px; }
   .earn-h > .link { margin-left: auto; }
-  .valuation-trigger { height: 28px; padding: 0 8px; border: 1px solid var(--blue); border-radius: 4px; background: transparent; color: var(--blue); font-size: 12px; white-space: nowrap; cursor: pointer; }
-  .quote-actions .valuation-trigger { height: 32px; border-color: transparent; font-size: 14px; }
-  .valuation-trigger:hover { background: #3964e50f; }
+  .valuation-trigger {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 7px;
+    height: 34px;
+    padding: 0 10px 0 6px;
+    border: 0;
+    border-radius: 9px;
+    background: linear-gradient(112deg, #f2f7ffb8, #e4e9fccc);
+    backdrop-filter: blur(8px);
+    box-shadow: 0 0 7px 1px #8da9e54a, inset 0 1px 4px #ffffffc4;
+    color: #243f80;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .valuation-trigger:enabled:hover { background: linear-gradient(112deg, #eaf2ffcc, #dce5fbe0); }
+  .valuation-trigger:disabled { opacity: .6; cursor: default; }
+  .tabs .valuation-trigger { margin-left: 12px; }
+  .valuation-trigger-icon {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    background: linear-gradient(145deg, #e4eeff, #dfdfff);
+  }
+  .valuation-trigger-arrow {
+    display: grid;
+    place-items: center;
+    padding-left: 8px;
+    border-left: 1px solid #c8d4ed;
+    color: #3056cc;
+  }
+  .valuation-trigger-icon .icon, .valuation-trigger-arrow .icon { width: 15px; height: 15px; }
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .valuation-trigger-arrow .icon { transition: transform 150ms ease; }
+    .valuation-trigger:enabled:hover .valuation-trigger-arrow .icon { transform: translateX(2px); }
+  }
   .subtabs .filter { margin-left: auto; color: var(--muted); }
   .side-col { border-left: 1px solid var(--line); padding-left: 24px; }
   .item { padding: 9px 0; }
@@ -233,27 +295,37 @@
   .valuation-dialog[open], .valuation-shell, .valuation-view { display: flex; flex-direction: column; min-height: 0; }
   .valuation-shell, .valuation-view { flex: 1; }
   .valuation-shell { overflow: hidden; }
-  .valuation-dialog [hidden] { display: none !important; }
+  :is(.valuation-dialog, .valuation-result, .valuation-progress-panel, .watch) [hidden] { display: none !important; }
   .valuation-dialog::backdrop { background: #0d16335c; }
-  .valuation-dialog[data-view="progress"] { width: min(640px, calc(100vw - 32px)); }
-  .valuation-dialog[data-view="result"] { width: min(1440px, calc(100vw - 48px)); height: calc(100dvh - 64px); }
-  .valuation-dialog[data-expanded="true"] { width: calc(100vw - 20px); height: calc(100dvh - 20px); max-height: none; }
+  .valuation-result { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; overflow: hidden; color: var(--heading); }
+  .valuation-result[hidden] { display: none; }
+  .valuation-result[data-expanded="true"] { position: fixed; inset: 10px; z-index: 5; box-shadow: 0 20px 64px #0d163340; }
   .valuation-heading, .valuation-footer, .valuation-toolbar, .valuation-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .valuation-heading { flex: none; justify-content: space-between; padding: 16px 22px; border-bottom: 1px solid var(--line); }
+  .valuation-heading-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .valuation-heading-identity::before { content: ""; flex: 0 0 3px; height: 34px; border-radius: 4px; background: linear-gradient(180deg, #5779e8, #9283da); }
   .valuation-heading h2 { font-size: 19px; }
-  .valuation-heading p { margin: 3px 0 0; color: var(--sub); font-size: 13px; }
-  .valuation-dialog[data-view="start"] .valuation-heading p { display: none; }
-  .valuation-badge { background: #eef2ff; color: #3556be; padding: 3px 8px; border-radius: 4px; font-size: 12px; }
+  .valuation-selection { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; color: var(--sub); font-size: 13px; }
+  .valuation-stock-picker { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; border: 0; border-radius: 4px; background: transparent; color: var(--blue); text-align: left; cursor: pointer; }
+  .valuation-stock-picker:hover, .valuation-stock-picker[aria-expanded="true"] { background: #eff3ff; }
+  .valuation-stock-menu { flex: none; padding: 12px 22px; border-bottom: 1px solid var(--line); background: #f7f9fd; }
+  .valuation-stock-menu label { display: block; margin-bottom: 5px; font-weight: 600; }
+  .valuation-stock-menu input { width: 100%; padding: 7px 9px; border: 1px solid #dce0e9; border-radius: 4px; background: #fff; }
+  .valuation-stock-options { display: grid; gap: 2px; max-height: min(188px, 25dvh); margin: 6px 0 0; padding: 0; overflow: auto; list-style: none; }
+  .valuation-stock-options button { display: flex; justify-content: space-between; align-items: center; gap: 3px 12px; flex-wrap: wrap; width: 100%; padding: 7px 9px; border: 0; border-radius: 4px; background: transparent; text-align: left; cursor: pointer; }
+  .valuation-stock-options button:hover, .valuation-stock-options button[aria-current="true"] { background: #eaf0ff; }
+  .valuation-stock-options small, .valuation-stock-empty { color: var(--sub); }
+  .valuation-stock-empty { margin: 8px 0 0; }
   .valuation-icon-button { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 4px; background: transparent; font-size: 21px; cursor: pointer; }
   .valuation-icon-button:hover { background: var(--bg); }
   .valuation-body { overflow: auto; padding: 21px 24px; }
-  .valuation-start-body { display: grid; gap: 18px; }
+  .valuation-start-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
   .valuation-stock { display: flex; align-items: center; gap: 10px; }
-  .valuation-stock .mark { width: 42px; height: 42px; margin: 0; background: #eef2fb; }
+  .valuation-stock .mark { width: 42px; height: 42px; margin: 0; background: #eef2fb; font-size: 11px; }
   .valuation-stock strong { font-size: 18px; }
   .valuation-stock small { display: block; margin-top: 2px; color: var(--sub); font-size: 12px; }
   .valuation-start-body h3 { margin: 0 0 6px; font-size: 13px; }
-  .valuation-copy { margin: 0; color: var(--sub); line-height: 1.65; }
+  .valuation-scope { display: flex; align-items: center; justify-content: space-between; gap: 2px; margin: 0; overflow-x: auto; color: var(--sub); line-height: 1.65; white-space: nowrap; }
   .valuation-deliverables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
   .valuation-deliverables li { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; }
   .valuation-deliverables .icon { margin-top: 3px; color: var(--blue); }
@@ -266,40 +338,112 @@
   .valuation-estimates dd { margin: 3px 0 0; color: var(--heading); font-size: 13px; }
   .valuation-estimates dd strong { font-size: 23px; font-variant-numeric: tabular-nums; }
   .valuation-footer { flex: none; justify-content: flex-end; padding: 13px 22px; border-top: 1px solid var(--line); }
-  .valuation-start-footer { justify-content: space-between; }
-  .valuation-start-footer p { margin: 0; color: var(--sub); font-size: 12px; }
-  .valuation-start-footer .primary { min-width: 96px; min-height: 36px; margin-left: auto; }
+  .valuation-start-footer .primary { min-width: 96px; min-height: 36px; }
+  .valuation-progress-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid #e2e7f0; color: var(--heading); }
+  .valuation-progress-panel .valuation-heading { padding: 12px 14px; }
+  .valuation-progress-panel .valuation-heading h2 { font-size: 16px; }
+  .valuation-progress-panel .valuation-selection { margin: 2px 0 0; }
+  .valuation-progress-panel .valuation-body { flex: 1; min-height: 0; padding: 14px 12px; }
+  .valuation-progress-panel .valuation-stage-status { flex: none; }
+  .valuation-task-actions { margin: 4px 10px 0; }
+  .valuation-task-actions:has(.valuation-result-link:not([hidden])) {
+    position: sticky;
+    z-index: 1;
+    bottom: 0;
+    padding-block: 4px;
+    background: #fff;
+  }
+  .valuation-task-actions p { margin: 0 0 8px; color: var(--sub); font-size: 12px; }
+  .valuation-result-link { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 5px 10px; border: 0; border-radius: 5px; background: #f3f6ff; color: #3056cc; font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
+  .valuation-result-link:hover { background: #e9efff; }
+  .valuation-result-link:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .valuation-result-link .icon:last-child { margin-left: auto; }
+  .valuation-tasks { flex: none; border-top: 1px solid var(--line); padding: 8px 12px 10px; background: #f8faff; }
+  .valuation-tasks header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+  .valuation-tasks h3 { margin: 0; font-size: 13px; }
+  .valuation-task-list { list-style: none; max-height: min(184px, 26dvh); overflow: auto; padding: 0; margin: 0; overscroll-behavior: contain; }
+  .valuation-task { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 8px; min-height: 42px; width: 100%; padding: 4px 8px; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .valuation-task:hover, .valuation-task[aria-current="true"] { background: #eaf0ff; }
+  .valuation-task[aria-current="true"] { box-shadow: inset 2px 0 var(--blue); }
+  .valuation-task span, .valuation-task small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .valuation-task small { color: var(--sub); font-size: 11px; }
+  .valuation-task-status { text-align: right; color: var(--sub); font-size: 12px; }
+  .valuation-task[data-status="done"] .valuation-task-status { color: #00765f; }
+  .valuation-task[data-unread] .valuation-task-status::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; background: var(--blue); }
+  .valuation-stages > li[data-status="failed"] { background: #fff2f1; }
+  .valuation-result .valuation-toolbar { flex-wrap: wrap; gap: 6px 12px; }
+
   .valuation-button { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 5px 12px; border: 1px solid #dce0e9; border-radius: 4px; background: #fff; color: var(--heading); font: inherit; font-size: 13px; text-decoration: none; white-space: nowrap; cursor: pointer; }
   .valuation-button:hover { background: #f5f7fc; }
+  .valuation-button:disabled { background: #f4f5f8; color: var(--sub); cursor: default; }
   .valuation-button.primary { border-color: var(--blue); background: var(--blue); color: #fff; }
   .valuation-button.primary:hover { background: #3056cc; }
-  .valuation-button.cloud { gap: 5px; border-color: #d6def7; color: var(--blue); }
-  .valuation-button.cloud:disabled { border-color: #d8ebe3; background: #eef8f3; color: #00765f; cursor: default; }
+  .valuation-close-dialog { width: min(400px, calc(100vw - 32px)); max-width: none; padding: 0; border: 0; border-radius: 10px; background: #fff; color: var(--heading); box-shadow: 0 16px 48px #0d163338; }
+  .valuation-close-dialog::backdrop { background: #0d16334a; }
+  .valuation-close-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 16px 20px 0; }
+  .valuation-close-copy { margin: 8px 20px 18px; color: var(--sub); line-height: 1.65; }
+  .valuation-save-notice { position: fixed; z-index: 10; top: 16px; left: 50%; transform: translateX(-50%); width: min(280px, calc(100vw - 32px)); margin: 0; padding: 10px 14px; border-radius: 6px; background: #087653; color: #fff; box-shadow: 0 6px 18px #075b432e; font-size: 13px; font-weight: 600; text-align: center; pointer-events: none; }
+  .valuation-save-notice:empty { opacity: 0; }
   .valuation-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 13px; color: var(--sub); }
   .valuation-status strong { color: var(--heading); }
+  .valuation-status span { flex: none; white-space: nowrap; }
   .valuation-progress-meter { display: block; width: 100%; height: 7px; accent-color: var(--blue); }
   .valuation-stages { display: grid; gap: 4px; margin: 13px 0 0; padding: 0; list-style: none; }
-  .valuation-stages details { padding: 8px 10px; border-radius: 4px; }
-  .valuation-stages li[data-status="running"] details { background: #eff3ff; }
-  .valuation-stages summary { display: flex; align-items: center; gap: 9px; min-height: 22px; list-style: none; cursor: pointer; }
-  .valuation-stages summary::-webkit-details-marker { display: none; }
+  .valuation-stages > li { padding: 8px 10px; border-radius: 4px; }
+  .valuation-stages > li[data-status="running"] { background: #eff3ff; }
+  .valuation-stage-heading { display: flex; align-items: center; gap: 9px; min-height: 22px; }
   .valuation-stage-icon { display: grid; flex: none; place-items: center; width: 20px; height: 20px; border: 1px solid #d8deeb; border-radius: 50%; color: var(--sub); font-size: 11px; }
   .valuation-stages li[data-status="done"] .valuation-stage-icon { border-color: #c7e5d9; background: #e8f7f0; color: #00765f; }
   .valuation-stages li[data-status="running"] .valuation-stage-icon { border-color: var(--blue); background: var(--blue); color: #fff; }
   .valuation-stage-status { margin-left: auto; color: var(--sub); font-size: 12px; white-space: nowrap; }
-  .valuation-stages details ul { display: grid; gap: 5px; margin: 9px 0 3px 29px; padding: 0; list-style: none; color: var(--sub); font-size: 12px; }
+  .valuation-stages > li > ul { display: grid; gap: 5px; margin: 9px 0 3px 29px; padding: 0; list-style: none; color: var(--sub); font-size: 12px; }
+  .valuation-stages > li[data-status="running"] .valuation-stage-status::after {
+    content: "";
+    display: inline-block;
+    box-sizing: border-box;
+    width: 10px;
+    height: 10px;
+    margin-left: 4px;
+    border: 1.5px solid #c5d3fa;
+    border-top-color: var(--blue);
+    border-radius: 50%;
+    vertical-align: -1px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .valuation-stages > li[data-status="running"] .valuation-stage-status::after { animation: valuation-spin 0.85s linear infinite; }
+  }
+  @keyframes valuation-spin { to { transform: rotate(360deg); } }
+  .valuation-cloud-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 26px;
+    padding: 3px 8px;
+    border: 1px solid #dbe5fb;
+    border-radius: 6px;
+    background: #f3f6ff;
+    color: #3056cc;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .valuation-cloud-status[data-state="saved"] { border-color: #dcece4; background: #f3f9f5; color: #087653; }
+  .valuation-cloud-status[data-state="failed"] { border-color: #f1dcdc; background: #fff5f5; color: #aa3434; }
+  .rail-cloud { width: 100%; border: 0; padding: 0; background: transparent; color: inherit; font: inherit; font-size: 10px; cursor: pointer; }
+  .rail-cloud:hover { background: #ffffff1a; }
+  .valuation-cloud-directory { width: min(460px, calc(100vw - 32px)); }
+  .valuation-cloud-files { max-height: 50vh; overflow: auto; padding: 12px 20px 20px; }
+  .valuation-cloud-files button { display: block; width: 100%; margin-block: 4px; text-align: left; }
+  .valuation-dossier-chapter [contenteditable]:focus { outline: 1px solid var(--blue); border-radius: 3px; }
   .valuation-meta { display: flex; flex: none; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 9px 22px; background: #f7f9fd; font-size: 12px; color: var(--sub); }
-  .valuation-pass { color: #00765f; }
   .valuation-toolbar { justify-content: space-between; flex: none; padding: 6px 22px; border-block: 1px solid var(--line); }
   .valuation-product-tab { min-height: 34px; padding: 4px 8px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--sub); font-size: 13px; cursor: pointer; }
   .valuation-product-tab[aria-pressed="true"] { border-color: var(--blue); color: var(--blue); font-weight: 600; }
   .valuation-workbook { display: flex; flex: 1; flex-direction: column; min-height: 0; background: #f4f7f6; }
   .valuation-workbook-bar, .valuation-formula-bar, .valuation-sheet-tabs, .valuation-workbook-status { display: flex; align-items: center; gap: 8px; flex: none; }
   .valuation-workbook-bar { padding: 7px 15px; background: #1d6f42; color: #fff; font-size: 13px; }
-  .valuation-workbook-bar small { margin-left: auto; }
   .valuation-formula-bar { padding: 5px 12px; border-bottom: 1px solid #dce4e0; font-size: 12px; }
   .valuation-cell-address { min-width: 52px; padding: 3px 7px; border: 1px solid #d9e1dd; background: #fff; text-align: center; }
-  .valuation-formula-bar output { flex: 1; min-width: 0; overflow: hidden; padding: 3px 8px; border: 1px solid #d9e1dd; background: #fff; white-space: nowrap; text-overflow: ellipsis; font-family: ui-monospace, monospace; }
+  .valuation-formula-bar input { flex: 1; min-width: 0; overflow: hidden; padding: 3px 8px; border: 1px solid #d9e1dd; background: #fff; white-space: nowrap; text-overflow: ellipsis; font-family: ui-monospace, monospace; }
   .valuation-grid { flex: 1; min-height: 0; overflow: auto; background: #fff; }
   .valuation-grid table { width: 100%; border-spacing: 0; table-layout: fixed; color: #152033; font-size: 12px; font-variant-numeric: tabular-nums; }
   .valuation-grid th, .valuation-grid td { border: solid #dce4e0; border-width: 0 1px 1px 0; }
@@ -325,8 +469,7 @@
   .valuation-dossier-chapter h4 { margin: 0; font-size: 15px; }
   .valuation-dossier p { margin: 8px 0 0; color: var(--sub); line-height: 1.8; }
   @media (max-width: 680px) {
-    .valuation-dialog[data-view="result"] { width: calc(100vw - 20px); height: calc(100dvh - 20px); max-height: none; }
-    .valuation-heading, .valuation-body, .valuation-footer, .valuation-meta, .valuation-toolbar { padding-inline: 12px; }
+    .valuation-heading, .valuation-body, .valuation-footer, .valuation-meta, .valuation-toolbar, .valuation-stock-menu { padding-inline: 12px; }
     .valuation-dossier { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
     .valuation-dossier-nav { padding: 6px 8px; border-right: 0; border-bottom: 1px solid var(--line); }
     .valuation-dossier-nav > strong { margin-bottom: 3px; }
@@ -342,6 +485,14 @@
     .compact .tabs { gap: 14px; margin-left: 8px; }
     .split { grid-template-columns: minmax(0, 1fr) 285px; }
     .subtabs { gap: 14px; }
+  }
+  @container (max-width: 800px) {
+    .work[data-modeling] .compact { height: auto; min-height: 64px; flex-wrap: wrap; gap: 4px 12px; padding: 8px 12px; }
+    .work[data-modeling] .compact .tabs { height: 36px; margin-left: 0; gap: 12px; }
+    .work[data-modeling] .review-card .tabs, .work[data-modeling] .subtabs { gap: 12px; }
+    .work[data-modeling] .split { grid-template-columns: minmax(0, 1fr); }
+    .work[data-modeling] .dyn { padding-right: 0; }
+    .work[data-modeling] .side-col { margin-top: 16px; padding: 16px 0 0; border-top: 1px solid var(--line); border-left: 0; }
   }
 </style>
 </head>
@@ -363,6 +514,8 @@
   <symbol id="i-apps" viewBox="0 0 16 16"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><circle cx="11.8" cy="11.8" r="2.3"/></symbol>
   <symbol id="i-calendar" viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="11" rx="1.4"/><path d="M5.5 2v3M10.5 2v3M5.5 8h5M5.5 11h3"/></symbol>
   <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></symbol>
+  <symbol id="i-cloud-check" viewBox="0 0 16 16"><path d="M5 12H4.2a2.7 2.7 0 0 1-.4-5.4 4.2 4.2 0 0 1 8.1.1 2.7 2.7 0 0 1-.2 5.3H11m-4.9-2.4 1.5 1.5 2.8-3"/></symbol>
+  <symbol id="i-save-alert" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 5v3.5m0 2.4h.01"/></symbol>
   <symbol id="i-coins" viewBox="0 0 16 16"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v7.5c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 7.75c0 1.1 2.2 2 5 2s5-.9 5-2"/></symbol>
   <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 13V3h5l2 2h5v5m-8 3H2m7-1 2 2h2l2-2-2-2h-2z"/></symbol>
   <symbol id="i-watch" viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="2" fill="currentColor" stroke="none"/><path d="M5 8h6m-3-3v6" stroke="#3964e5"/></symbol>
@@ -373,6 +526,8 @@
   <symbol id="i-layers" viewBox="0 0 16 16"><path d="m2 6 6-3 6 3-6 3zM2 8.5l6 3 6-3M2 11l6 3 6-3"/></symbol>
   <symbol id="i-help" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M6.3 6a1.7 1.7 0 1 1 2.4 1.6c-.6.3-.7.6-.7 1.2m0 2.2h.1"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></symbol>
+  <symbol id="i-calculator" viewBox="0 0 16 16"><rect x="3.5" y="1.5" width="9" height="13" rx="1.4"/><path d="M6 4.5h4M6 7.5h.1m3.9 0h.1M6 10.5h.1m3.9 0h.1"/></symbol>
+  <symbol id="i-arrow-right" viewBox="0 0 16 16"><path d="M3 8h9m-3.5-3.5L12 8l-3.5 3.5"/></symbol>
   <symbol id="i-expand" viewBox="0 0 16 16"><path d="M2 6V2h4m4 0h4v4m0 4v4h-4m-4 0H2v-4"/></symbol>
   <symbol id="i-headset" viewBox="0 0 16 16"><path d="M2 9V8a6 6 0 0 1 12 0v2c0 2-1 3-4 3m-8-6h2v4H2zm10 0h2v4h-2z"/></symbol>
 </svg>
@@ -408,7 +563,7 @@
       <div class="rail-item"><svg class="icon"><use href="#i-ai"/></svg>AI进宝<small class="ribbon">研究</small></div>
       <div class="rail-item"><svg class="icon"><use href="#i-apps"/></svg>活动</div>
       <div class="rail-item"><svg class="icon"><use href="#i-calendar"/></svg>日历</div>
-      <div class="rail-item"><svg class="icon"><use href="#i-folder"/></svg>云文档</div>
+      <button class="rail-item rail-cloud" type="button" data-val-open-cloud aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>云文档</button>
       <div class="rail-item on" aria-current="page"><svg class="icon"><use href="#i-watch"/></svg>自选</div>
       <div class="rail-item"><svg class="icon"><use href="#i-compass"/></svg>洞察</div>
       <div class="rail-item"><svg class="icon"><use href="#i-list"/></svg>纪要</div>
@@ -422,18 +577,24 @@
 
   <div class="work">
     <aside class="watch" aria-label="自选列表">
-      <div class="wtabs"><span class="on">个股</span><span>行业</span><span>产业链</span></div>
-      <label class="wsearch"><input aria-label="搜索股票" value="立讯精密" readonly><svg class="icon"><use href="#i-search"/></svg></label>
-      <div class="wfilters">
-        <span class="on">全部</span><span>财富密码</span>
-        <span class="wfilter-icons"><svg class="icon"><use href="#i-filter"/></svg>⋯</span>
+      <button class="watch-toggle" type="button" data-val-watch-toggle aria-expanded="true" aria-controls="watch-content" aria-label="收起个股列表" hidden>
+        <span>个股</span><svg class="icon small" aria-hidden="true"><use href="#i-chevron"/></svg>
+      </button>
+      <button class="valuation-button" type="button" data-val-reopen-tasks aria-controls="valuation-progress" aria-expanded="false" hidden>建模任务</button>
+      <div class="watch-content" id="watch-content">
+        <div class="wtabs"><span class="on">个股</span><span>行业</span><span>产业链</span></div>
+        <label class="wsearch"><input aria-label="搜索股票" value="立讯精密" readonly><svg class="icon"><use href="#i-search"/></svg></label>
+        <div class="wfilters">
+          <span class="on">全部</span><span>财富密码</span>
+          <span class="wfilter-icons"><svg class="icon"><use href="#i-filter"/></svg>⋯</span>
+        </div>
+        <div class="wcols"><span>名称</span><span>最新价 <i class="sort">↕</i></span><span>涨跌幅 <i class="sort">↕</i></span></div>
+        <div class="wlist">
+          <div class="group">综合概览 <small>（62）</small></div>
+          <div id="watch-rows"></div>
+        </div>
+        <div class="wfoot"><button type="button">批量导入</button><button type="button">公开持仓导入</button></div>
       </div>
-      <div class="wcols"><span>名称</span><span>最新价 <i class="sort">↕</i></span><span>涨跌幅 <i class="sort">↕</i></span></div>
-      <div class="wlist">
-        <div class="group">综合概览 <small>（62）</small></div>
-        <div id="watch-rows"></div>
-      </div>
-      <div class="wfoot"><button type="button">批量导入</button><button type="button">公开持仓导入</button></div>
     </aside>
     <div class="detail">
       <main class="main">
@@ -444,7 +605,6 @@
             <span class="qytd">年初至今：<b class="up">+19.80%</b></span>
             <span class="qtime">收盘 11-09 15:00:00 (北京)</span>
             <div class="quote-actions">
-              <button class="valuation-trigger" type="button" aria-haspopup="dialog" aria-controls="valuation-model">估值模型</button>
               <button class="follow" type="button">−自选</button>
             </div>
           </div>
@@ -492,7 +652,11 @@
         <section class="card review-card" aria-label="概览">
           <div class="tabs">
             <span class="on">概览</span><span>业绩期</span><span>深度研究</span><span>分析师</span><span>热度</span>
-            <div class="ai-pills"><i class="ai-mark">AI</i>研究洞见<span>问问进宝</span></div>
+            <button class="valuation-trigger" type="button" aria-haspopup="dialog" aria-controls="valuation-model">
+              <span class="valuation-trigger-icon" aria-hidden="true"><svg class="icon"><use href="#i-calculator"/></svg></span>
+              <span>估值模型</span>
+              <span class="valuation-trigger-arrow" aria-hidden="true"><svg class="icon"><use href="#i-arrow-right"/></svg></span>
+            </button>
           </div>
           <div class="review">
             <h2>研究复盘</h2>
@@ -516,7 +680,11 @@
             <section class="earn">
               <div class="earn-h">
                 <h2>最新业绩</h2>
-                <button class="valuation-trigger" type="button" aria-haspopup="dialog" aria-controls="valuation-model">估值模型</button>
+                <button class="valuation-trigger" type="button" aria-haspopup="dialog" aria-controls="valuation-model">
+                  <span class="valuation-trigger-icon" aria-hidden="true"><svg class="icon"><use href="#i-calculator"/></svg></span>
+                  <span>估值模型</span>
+                  <span class="valuation-trigger-arrow" aria-hidden="true"><svg class="icon"><use href="#i-arrow-right"/></svg></span>
+                </button>
                 <span class="link">更多 ›</span>
               </div>
               <div class="year"><svg class="icon link"><use href="#i-report"/></svg>　财年结束日：12-31</div>
@@ -541,41 +709,154 @@
       <div class="compact" hidden>
         <div class="identity" aria-hidden="true"><span class="mark">Rockchip</span><b>瑞芯微</b></div>
         <span class="down" aria-hidden="true">212.00 <small>CNY</small>　-0.32%</span>
-        <div class="tabs" aria-hidden="true">
-          <span class="on">概览</span><span>业绩期</span><span>深度研究</span><span>分析师</span><span>热度</span>
-          <div class="ai-pills"><i class="ai-mark">AI</i>研究洞见<span>问问进宝</span></div>
+        <div class="tabs">
+          <span class="on" aria-hidden="true">概览</span><span aria-hidden="true">业绩期</span><span aria-hidden="true">深度研究</span><span aria-hidden="true">分析师</span><span aria-hidden="true">热度</span>
         </div>
         <div class="quote-actions">
           <span class="follow" style="display:grid;place-items:center" aria-hidden="true">−自选</span>
         </div>
       </div>
+      <section class="card valuation-result" id="valuation-result" aria-labelledby="valuation-result-title" hidden>
+        <header class="valuation-heading">
+          <div class="valuation-heading-identity">
+            <div>
+              <h2 id="valuation-result-title">估值结果</h2>
+              <p class="valuation-selection" data-val-result-stock></p>
+            </div>
+          </div>
+          <div class="valuation-controls">
+            <span class="valuation-cloud-status" data-val-cloud-status role="status">
+              <svg class="icon small" aria-hidden="true"><use href="#i-cloud-check"/></svg>
+              <span data-val-cloud-text></span>
+            </span>
+            <button class="valuation-button" type="button" data-val-cloud-retry hidden>重试保存</button>
+            <button class="valuation-icon-button" type="button" data-val-expand aria-label="最大化" aria-pressed="false"><svg class="icon"><use href="#i-expand"/></svg></button>
+            <button class="valuation-icon-button" type="button" data-val-close-result aria-label="关闭估值结果">×</button>
+          </div>
+        </header>
+        <section class="valuation-view">
+          <div class="valuation-meta">
+            <span data-val-snapshot>样例快照 <time data-val-as-of></time></span>
+            <span>完成 <time data-val-completed></time></span>
+            <span data-val-sample>模拟产物</span>
+          </div>
+          <div class="valuation-toolbar">
+            <nav class="valuation-controls" aria-label="本次建模产物">
+              <button class="valuation-product-tab" type="button" data-val-product="workbook" aria-pressed="true">Excel 工作簿</button>
+              <button class="valuation-product-tab" type="button" data-val-product="dossier" aria-pressed="false">研究底稿</button>
+            </nav>
+            <div class="valuation-controls">
+              <button class="valuation-button" type="button" data-val-restart>重新建模</button>
+              <a class="valuation-button primary" data-val-download download hidden>下载原始 Excel</a>
+              <button class="valuation-button" data-val-download-unavailable type="button" disabled hidden>模拟结果无 Excel 文件</button>
+            </div>
+          </div>
+          <section class="valuation-workbook" data-val-panel="workbook" aria-label="Excel 工作簿预览">
+            <div class="valuation-workbook-bar">
+              <svg class="icon" aria-hidden="true"><use href="#i-apps"/></svg>
+              <span data-val-workbook-name></span>
+            </div>
+            <div class="valuation-formula-bar">
+              <span class="valuation-cell-address" data-val-address>A1</span>
+              <i aria-hidden="true">ƒx</i>
+              <input data-val-formula aria-label="单元格内容" autocomplete="off">
+            </div>
+            <div class="valuation-grid" data-val-grid></div>
+            <nav class="valuation-sheet-tabs" data-val-sheets aria-label="Excel 工作表"></nav>
+            <div class="valuation-workbook-status"><span data-val-active-sheet>总结</span><span data-val-workbook-status></span></div>
+          </section>
+          <section class="valuation-dossier" data-val-panel="dossier" aria-labelledby="valuation-dossier-title" hidden>
+            <nav class="valuation-dossier-nav" aria-label="研究底稿目录">
+              <strong>章节目录</strong>
+              <ol data-val-chapter-nav></ol>
+            </nav>
+            <div class="valuation-dossier-page" data-val-dossier-page>
+              <header>
+                <h3 id="valuation-dossier-title">研究底稿</h3>
+                <p>研究底稿节选</p>
+              </header>
+              <div data-val-chapters></div>
+            </div>
+          </section>
+        </section>
+      </section>
     </div>
+    <aside class="card valuation-progress-panel" id="valuation-progress" aria-labelledby="valuation-progress-title" hidden>
+      <header class="valuation-heading">
+        <div class="valuation-heading-identity">
+          <div>
+            <h2 id="valuation-progress-title">估值模型</h2>
+            <p class="valuation-selection" data-val-progress-stock></p>
+          </div>
+        </div>
+        <button class="valuation-icon-button" type="button" data-val-close-progress aria-label="关闭建模进度">×</button>
+      </header>
+      <div class="valuation-body">
+        <div class="valuation-status" aria-live="polite"><strong data-val-stage>准备启动</strong><span data-val-progress-count></span></div>
+        <progress class="valuation-progress-meter" data-val-meter aria-label="建模进度" value="0"></progress>
+        <ol class="valuation-stages" data-val-stages></ol>
+        <div class="valuation-task-actions" data-val-task-actions hidden>
+          <p data-val-task-message hidden></p>
+          <button class="valuation-result-link" type="button" data-val-view-result hidden>
+            <svg class="icon small" aria-hidden="true"><use href="#i-report"/></svg>
+            <span>查看结果</span>
+            <svg class="icon small" aria-hidden="true"><use href="#i-arrow-right"/></svg>
+          </button>
+          <button class="valuation-button" type="button" data-val-retry hidden>重试</button>
+        </div>
+      </div>
+      <section class="valuation-tasks" aria-labelledby="valuation-tasks-title">
+        <header>
+          <h3 id="valuation-tasks-title">建模任务</h3>
+          <button class="valuation-button" type="button" data-val-new-task aria-haspopup="dialog" aria-controls="valuation-model">＋ 新建</button>
+        </header>
+        <ul class="valuation-task-list" data-val-task-list></ul>
+      </section>
+    </aside>
   </div>
   <span class="support" aria-label="客服"><svg class="icon"><use href="#i-headset"/></svg></span>
 </div>
 
-<dialog class="valuation-dialog" id="valuation-model" data-view="start" aria-labelledby="valuation-title">
+<dialog class="valuation-dialog" id="valuation-model" aria-labelledby="valuation-title">
   <form class="valuation-shell" method="dialog">
     <header class="valuation-heading">
-      <div>
-        <h2 id="valuation-title" tabindex="-1" autofocus>估值模型</h2>
-        <p>瑞芯微 · 603893.SH</p>
+      <div class="valuation-heading-identity">
+        <div>
+          <h2 id="valuation-title">估值模型</h2>
+          <div class="valuation-selection">
+            <span data-val-stock-identity>瑞芯微 · 603893.SH</span>
+            <button class="valuation-stock-picker" type="button" data-val-picker aria-expanded="false" aria-controls="valuation-stock-menu">
+              <span>切换股票</span><svg class="icon small" aria-hidden="true"><use href="#i-chevron"/></svg>
+            </button>
+          </div>
+        </div>
       </div>
       <div class="valuation-controls">
-        <span class="valuation-badge">展示原型</span>
-        <button class="valuation-icon-button" type="button" data-val-expand aria-label="最大化" aria-pressed="false" hidden><svg class="icon"><use href="#i-expand"/></svg></button>
-        <button class="valuation-icon-button" type="submit" aria-label="关闭估值模型">×</button>
+        <button class="valuation-icon-button" type="submit" aria-label="关闭估值模型" autofocus>×</button>
       </div>
     </header>
-    <section class="valuation-view" data-val-view="start" aria-label="启动建模">
+    <section class="valuation-stock-menu" id="valuation-stock-menu" aria-label="切换股票" hidden>
+      <label for="valuation-stock-search">搜索股票</label>
+      <input id="valuation-stock-search" type="search" placeholder="输入股票名称或代码" autocomplete="off" aria-controls="valuation-stock-options">
+      <ul class="valuation-stock-options" id="valuation-stock-options" aria-label="股票搜索结果"></ul>
+      <p class="valuation-stock-empty" data-val-stock-empty role="status" hidden>没有匹配的股票</p>
+    </section>
+    <section class="valuation-view" aria-label="启动建模">
       <div class="valuation-body valuation-start-body">
         <div class="valuation-stock">
-          <span class="mark" aria-hidden="true">Rockchip</span>
-          <div><strong>瑞芯微</strong><small>603893.SH · A 股 · 人民币计价</small></div>
+          <span class="mark" data-val-stock-market aria-hidden="true">A 股</span>
+          <div><strong data-val-stock-name>瑞芯微</strong><small data-val-stock-code>603893.SH</small></div>
         </div>
         <div>
-          <h3>建模范围</h3>
-          <p class="valuation-copy">整理历史财务和主营分部，预测收入、成本和利润，完成相对估值（PE）与 DCF 估值。</p>
+          <h3>建模内容</h3>
+          <p class="valuation-scope">
+            <span>历史财务</span><span aria-hidden="true">·</span>
+            <span>主营拆分</span><span aria-hidden="true">·</span>
+            <span>盈利预测</span><span aria-hidden="true">·</span>
+            <span>估值建模</span><span aria-hidden="true">·</span>
+            <span>一致预期对比</span><span aria-hidden="true">·</span>
+            <span>归纳总结</span>
+          </p>
         </div>
         <div>
           <h3>生成后可查看</h3>
@@ -596,71 +877,33 @@
         </dl>
       </div>
       <footer class="valuation-footer valuation-start-footer">
-        <p>建模期间可收起窗口，稍后回来查看进度。</p>
         <button class="valuation-button primary" type="button" data-val-start>开始建模</button>
       </footer>
     </section>
-    <section class="valuation-view" data-val-view="progress" aria-label="任务进度" hidden>
-      <div class="valuation-body">
-        <div class="valuation-status" aria-live="polite"><strong data-val-stage tabindex="-1">准备启动</strong><span data-val-progress-count></span></div>
-        <progress class="valuation-progress-meter" data-val-meter aria-label="建模进度" value="0"></progress>
-        <ol class="valuation-stages" data-val-stages></ol>
-      </div>
-      <footer class="valuation-footer">
-        <button class="valuation-button" type="button" data-val-previous hidden>查看上一版 Excel</button>
-        <button class="valuation-button" type="submit">收起</button>
-      </footer>
-    </section>
-    <section class="valuation-view" data-val-view="result" aria-label="估值结果" hidden>
-      <div class="valuation-meta">
-        <span data-val-version>演示版本 1</span>
-        <span>数据快照 <time data-val-as-of></time></span>
-        <span class="valuation-pass" data-val-cloud-status role="status"></span>
-      </div>
-      <div class="valuation-toolbar">
-        <nav class="valuation-controls" aria-label="本次建模产物">
-          <button class="valuation-product-tab" type="button" data-val-product="workbook" aria-pressed="true">Excel 工作簿</button>
-          <button class="valuation-product-tab" type="button" data-val-product="dossier" aria-pressed="false">研究底稿</button>
-        </nav>
-        <div class="valuation-controls">
-          <button class="valuation-button" type="button" data-val-task hidden>返回进度</button>
-          <button class="valuation-button" type="button" data-val-start>重新建模</button>
-          <button class="valuation-button cloud" type="button" data-val-cloud-save>
-            <svg class="icon small" aria-hidden="true"><use href="#i-folder"/></svg><span data-val-cloud-label>保存到云文档</span>
-          </button>
-          <a class="valuation-button primary" href="output/20261109_103934_603893/瑞芯微_估值模型.xlsx" download>下载 Excel</a>
-        </div>
-      </div>
-      <section class="valuation-workbook" data-val-panel="workbook" aria-label="Excel 工作簿预览">
-        <div class="valuation-workbook-bar">
-          <svg class="icon" aria-hidden="true"><use href="#i-apps"/></svg>
-          <span>瑞芯微_估值模型.xlsx</span><small>只读预览</small>
-        </div>
-        <div class="valuation-formula-bar">
-          <span class="valuation-cell-address" data-val-address>A1</span>
-          <i aria-hidden="true">ƒx</i>
-          <output data-val-formula aria-label="所选单元格的内容或公式"></output>
-        </div>
-        <div class="valuation-grid" data-val-grid></div>
-        <nav class="valuation-sheet-tabs" data-val-sheets aria-label="Excel 工作表"></nav>
-        <div class="valuation-workbook-status"><span data-val-active-sheet>总结</span><span>来自瑞芯微已生成工作簿</span></div>
-      </section>
-      <section class="valuation-dossier" data-val-panel="dossier" aria-labelledby="valuation-dossier-title" hidden>
-        <nav class="valuation-dossier-nav" aria-label="研究底稿目录">
-          <strong>章节目录</strong>
-          <ol data-val-chapter-nav></ol>
-        </nav>
-        <div class="valuation-dossier-page" data-val-dossier-page>
-          <header>
-            <h3 id="valuation-dossier-title">研究底稿</h3>
-            <p>同版本研究底稿的章节节选</p>
-          </header>
-          <div data-val-chapters></div>
-        </div>
-      </section>
-    </section>
   </form>
 </dialog>
+
+<dialog class="valuation-close-dialog" id="valuation-close-confirmation" aria-labelledby="valuation-close-title" aria-describedby="valuation-close-copy">
+  <form method="dialog">
+    <header class="valuation-close-heading">
+      <h2 id="valuation-close-title">修改尚未保存</h2>
+      <button class="valuation-icon-button" type="submit" value="cancel" aria-label="返回估值结果">×</button>
+    </header>
+    <p class="valuation-close-copy" id="valuation-close-copy">请重试保存，或返回文档继续编辑。</p>
+    <footer class="valuation-footer">
+      <button class="valuation-button" type="submit" value="discard">关闭预览</button>
+      <button class="valuation-button primary" type="submit" value="save" autofocus>重试保存</button>
+    </footer>
+  </form>
+</dialog>
+<dialog class="valuation-close-dialog valuation-cloud-directory" id="valuation-cloud-directory" aria-labelledby="valuation-cloud-title">
+  <form method="dialog" class="valuation-close-heading">
+    <h2 id="valuation-cloud-title">云文档 · 估值模型</h2>
+    <button class="valuation-icon-button" aria-label="关闭云文档" autofocus>×</button>
+  </form>
+  <div class="valuation-cloud-files" data-val-cloud-files></div>
+</dialog>
+<p class="valuation-save-notice" id="valuation-notice" role="status"></p>
 
 <script type="application/json" id="valuation-demo-workbook">
 {
@@ -1577,121 +1820,278 @@ function drawChart() {
 
 const main = document.querySelector(".main");
 const compact = document.querySelector(".compact");
-const quoteActions = document.querySelector(".q1 .quote-actions");
-const compactActions = compact.querySelector(".quote-actions");
-const quoteValuation = quoteActions.querySelector(".valuation-trigger");
+const overviewTabs = document.querySelector(".review-card .tabs");
+const compactTabs = compact.querySelector(".tabs");
+const overviewValuation = overviewTabs.querySelector(".valuation-trigger");
+const valuationTriggers = [...document.querySelectorAll(".valuation-trigger")];
+const workArea = document.querySelector(".work");
+const watchToggle = document.querySelector("[data-val-watch-toggle]");
+const watchContent = document.querySelector("#watch-content");
+const progressPanel = document.querySelector("#valuation-progress");
+const closeProgressButton = progressPanel.querySelector("[data-val-close-progress]");
 const valuationDialog = document.querySelector("#valuation-model");
-
-document.querySelectorAll(".valuation-trigger").forEach(button => {
-  button.addEventListener("click", () => valuationDialog.showModal());
-});
+const closeConfirmation = document.querySelector("#valuation-close-confirmation");
+const valuationNotice = document.querySelector("#valuation-notice");
+let saveNoticeTimer;
 
 const valuationData = JSON.parse(document.querySelector("#valuation-demo-workbook").textContent);
 const valuation = selector => valuationDialog.querySelector(selector);
-const valuationViews = [...valuationDialog.querySelectorAll("[data-val-view]")];
-const productButtons = [...valuationDialog.querySelectorAll("[data-val-product]")];
-const productPanels = [...valuationDialog.querySelectorAll("[data-val-panel]")];
-const expandButton = valuation("[data-val-expand]");
-const previousButton = valuation("[data-val-previous]");
-const taskButton = valuation("[data-val-task]");
-const restartButton = valuation('[data-val-view="result"] [data-val-start]');
-const cloudSaveButton = valuation("[data-val-cloud-save]");
-const sheetTabs = valuation("[data-val-sheets]");
-const workbookGrid = valuation("[data-val-grid]");
+const valuationResult = document.querySelector("#valuation-result");
+const result = selector => valuationResult.querySelector(selector);
+const productButtons = [...valuationResult.querySelectorAll("[data-val-product]")];
+const productPanels = [...valuationResult.querySelectorAll("[data-val-panel]")];
+const expandButton = result("[data-val-expand]");
+const cloudStatus = result("[data-val-cloud-status]");
+const cloudRetry = result("[data-val-cloud-retry]");
+const cloudDirectory = document.querySelector("#valuation-cloud-directory");
+const cloudFiles = cloudDirectory.querySelector("[data-val-cloud-files]");
+const cloudKeyPrefix = "valuation-demo-cloud:";
+const cloudDocuments = new Map();
+const cellInput = result("[data-val-formula]");
+const sheetTabs = result("[data-val-sheets]");
+const workbookGrid = result("[data-val-grid]");
+const chapterList = result("[data-val-chapters]");
+const chapterNav = result("[data-val-chapter-nav]");
+const dossierPage = result("[data-val-dossier-page]");
+const stockPicker = valuation("[data-val-picker]");
+const stockMenu = valuation("#valuation-stock-menu");
+const stockSearch = valuation("#valuation-stock-search");
+const stockOptions = valuation("#valuation-stock-options");
 
-const stageGroups = [
-  ["财报与行情", ["历史财务与行情快照"]],
-  ["主营拆分与历史回填", ["主营业务拆分", "历史分部收入回填"]],
-  ["分部研究、收入与成本预测", ["分部研究与收入预测", "运营成本预测"]],
-  ["相对估值预测", ["同业分析与相对估值"]],
-  ["DCF估值预测", ["DCF 与 WACC"]],
-  ["研究底稿撰写", ["生成研究底稿与总结"]],
-  ["生成 Excel", ["编译 Excel 工作簿"]]
-];
-const stageNames = stageGroups.flatMap(([, stages]) => stages);
-valuation("[data-val-meter]").max = stageNames.length;
-const stageList = valuation("[data-val-stages]");
-stageList.innerHTML = stageGroups.map(([group, stages]) => `
-  <li><details><summary>
-    <span class="valuation-stage-icon" aria-hidden="true"></span><span>${group}</span>
-    <span class="valuation-stage-status"></span><svg class="icon small" aria-hidden="true"><use href="#i-chevron"/></svg>
-  </summary><ul>${stages.map(stage => `<li>${stage} · <span></span></li>`).join("")}</ul></details></li>
-`).join("");
-const stageRows = [...stageList.children];
-const stageLabels = { done: "已完成", running: "进行中", pending: "待开始" };
-let completedStages = 0;
-let progressTimer = null;
-let resultVersion = 0;
-let openVersion = 0;
-const cloudSavedVersions = new Set();
+const pageStock = watchlist[0][1];
+const longDemoStockCode = "300750.SZ";
+const demoStocks = [watchlist[0], ["宁德时代", longDemoStockCode], ...watchlist.slice(1)].map(([name, code]) => {
+  const exchange = code.split(".")[1];
+  return { name, code, market: { SH: "A 股", SZ: "A 股", HK: "港股", US: "美股" }[exchange] };
+});
+const stockByCode = new Map(demoStocks.map(stock => [stock.code, stock]));
+const valuationDate = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "short"
+});
+const valuationTime = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", timeStyle: "medium" });
+let selectedStock = stockByCode.get(pageStock);
+let openData = null;
 let currentSheet = 0;
 let currentCell = null;
+let selectedTask = null;
+let resultTask = null;
+const taskList = progressPanel.querySelector("[data-val-task-list]");
+const progressBody = progressPanel.querySelector(".valuation-body");
+const taskActions = progressPanel.querySelector("[data-val-task-actions]");
+const taskMessage = progressPanel.querySelector("[data-val-task-message]");
+const viewResultButton = progressPanel.querySelector("[data-val-view-result]");
+const retryButton = progressPanel.querySelector("[data-val-retry]");
+const reopenTasksButton = document.querySelector("[data-val-reopen-tasks]");
 
-function showValuationView(view) {
-  valuationDialog.dataset.view = view;
-  valuationViews.forEach(panel => { panel.hidden = panel.dataset.valView !== view; });
-  expandButton.hidden = view !== "result";
-  if (view !== "result") setValuationExpanded(false);
-  if (valuationDialog.open && view === "progress") valuation("[data-val-stage]").focus({ preventScroll: true });
+function renderStockOptions() {
+  const query = stockSearch.value.trim().toLowerCase();
+  const matches = demoStocks.filter(stock => `${stock.name} ${stock.code}`.toLowerCase().includes(query));
+  stockOptions.replaceChildren(...matches.map(stock => {
+    const item = document.createElement("li");
+    const button = item.appendChild(document.createElement("button"));
+    button.type = "button";
+    button.dataset.stockCode = stock.code;
+    if (stock.code === selectedStock.code) button.setAttribute("aria-current", "true");
+    button.append(`${stock.name} · ${stock.code}`);
+    button.appendChild(document.createElement("small")).textContent = stock.market;
+    return item;
+  }));
+  valuation("[data-val-stock-empty]").hidden = matches.length > 0;
+  stockOptions.scrollTop = 0;
 }
 
+function toggleStockPicker(show) {
+  stockMenu.hidden = !show;
+  stockPicker.setAttribute("aria-expanded", String(show));
+  if (show) {
+    stockSearch.value = "";
+    renderStockOptions();
+    stockSearch.focus();
+  }
+}
+
+function showValuationStock(code) {
+  selectedStock = stockByCode.get(code);
+  toggleStockPicker(false);
+  valuation("[data-val-stock-identity]").textContent = `${selectedStock.name} · ${selectedStock.code}`;
+  valuation("[data-val-stock-name]").textContent = selectedStock.name;
+  valuation("[data-val-stock-code]").textContent = selectedStock.code;
+  valuation("[data-val-stock-market]").textContent = selectedStock.market;
+}
+
+const stageGroups = [
+  ["财报与行情", [["历史财务与行情快照", 45]]],
+  ["主营拆分与历史回填", [["主营业务拆分", 75], ["历史分部收入回填", 90]]],
+  ["分部研究、收入与成本预测", [["分部研究与收入预测", 360], ["运营成本预测", 150]]],
+  ["相对估值预测", [["同业分析与相对估值", 120]]],
+  ["DCF估值预测", [["DCF 与 WACC", 120]]],
+  ["研究底稿撰写", [["生成研究底稿与总结", 180]]],
+  ["生成 Excel 并校验", [["编译 Excel 工作簿", 35], ["校验工作簿", 25]]]
+];
+const valuationStages = stageGroups.flatMap(([, stages]) => stages);
+const stageNames = valuationStages.map(([name]) => name);
+const progressMeter = progressPanel.querySelector("[data-val-meter]");
+const progressStage = progressPanel.querySelector("[data-val-stage]");
+const progressCount = progressPanel.querySelector("[data-val-progress-count]");
+const progressStock = progressPanel.querySelector("[data-val-progress-stock]");
+progressMeter.max = stageNames.length;
+const stageList = progressPanel.querySelector("[data-val-stages]");
+stageList.innerHTML = stageGroups.map(([group, stages]) => `
+  <li>
+    <div class="valuation-stage-heading">
+      <span class="valuation-stage-icon" aria-hidden="true"></span><span>${group}</span>
+      <span class="valuation-stage-status"></span>
+    </div>
+    <ul>${stages.map(([stage]) => `<li>${stage} · <span class="valuation-step-status"></span></li>`).join("")}</ul>
+  </li>
+`).join("");
+const stageRows = [...stageList.children];
+const stageLabels = { done: "已完成", running: "进行中", pending: "待开始", failed: "失败", "save-failed": "保存失败" };
+
 function setValuationExpanded(expanded) {
-  valuationDialog.dataset.expanded = String(expanded);
+  valuationResult.dataset.expanded = String(expanded);
   expandButton.setAttribute("aria-pressed", String(expanded));
   expandButton.setAttribute("aria-label", expanded ? "还原窗口" : "最大化");
 }
 
-function refreshValuationProgress() {
-  valuation("[data-val-stage]").textContent = stageNames[completedStages] ?? "建模完成";
-  valuation("[data-val-progress-count]").textContent = `${completedStages} / ${stageNames.length} 阶段已完成`;
-  valuation("[data-val-meter]").value = completedStages;
+function renderTaskDetails(task) {
+  const { completedStages, status, stock } = task;
+  progressStock.textContent = `${stock.name} · ${stock.code}`;
+  progressStage.textContent = {
+    failed: "建模失败", "save-failed": "结果已生成 · 保存失败", done: "建模完成"
+  }[status] ?? stageNames[completedStages];
+  taskActions.hidden = status === "running";
+  viewResultButton.hidden = status !== "done";
+  retryButton.hidden = status !== "failed" && status !== "save-failed";
+  retryButton.textContent = status === "save-failed" ? "重试保存" : "重试";
+  taskMessage.hidden = retryButton.hidden;
+  taskMessage.textContent = status === "failed"
+    ? `${stageNames[completedStages]}失败，无法加载演示产物。请重试。`
+    : "产物已生成，可重试保存到云文档。";
+  progressCount.textContent = `${completedStages} / ${stageNames.length} 阶段已完成`;
+  progressMeter.value = completedStages;
   let offset = 0;
   stageRows.forEach((row, index) => {
-    const children = [...row.querySelectorAll("ul li span")];
+    const children = [...row.querySelectorAll(".valuation-step-status")];
     const end = offset + children.length;
-    const status = completedStages >= end ? "done" : completedStages >= offset ? "running" : "pending";
-    row.dataset.status = status;
-    row.querySelector(".valuation-stage-icon").textContent = status === "done" ? "✓" : index + 1;
-    row.querySelector(".valuation-stage-status").textContent = stageLabels[status];
+    const groupStatus = completedStages >= end ? "done" : completedStages >= offset ? status : "pending";
+    row.dataset.status = groupStatus;
+    row.querySelector(".valuation-stage-icon").textContent = groupStatus === "done" ? "✓" : index + 1;
+    row.querySelector(".valuation-stage-status").textContent = stageLabels[groupStatus];
     children.forEach((child, i) => {
       const step = offset + i;
-      child.textContent = stageLabels[step < completedStages ? "done" : step === completedStages ? "running" : "pending"];
+      const stepStatus = step < completedStages ? "done" : step === completedStages ? status : "pending";
+      child.textContent = stageLabels[stepStatus];
     });
     offset = end;
   });
 }
 
-function updateValuationActions() {
-  const running = progressTimer !== null;
-  previousButton.hidden = resultVersion === 0;
-  taskButton.hidden = !running && openVersion === resultVersion;
-  taskButton.textContent = running ? "返回进度" : "查看本次 Excel";
-  restartButton.hidden = !taskButton.hidden;
-  valuation("[data-val-version]").textContent = `演示版本 ${openVersion}`;
-  const savedToCloud = cloudSavedVersions.has(openVersion);
-  cloudSaveButton.disabled = savedToCloud;
-  valuation("[data-val-cloud-label]").textContent = savedToCloud ? "已保存（演示）" : "保存到云文档";
-  valuation("[data-val-cloud-status]").textContent = savedToCloud ? "已演示将当前工作簿保存到云文档" : "";
+function setWatchCollapsed(collapsed) {
+  workArea.toggleAttribute("data-watch-collapsed", collapsed);
+  watchContent.hidden = collapsed;
+  watchToggle.setAttribute("aria-expanded", String(!collapsed));
+  watchToggle.setAttribute("aria-label", collapsed ? "展开个股列表" : "收起个股列表");
+}
+
+function setProgressVisible(visible) {
+  workArea.toggleAttribute("data-modeling", visible);
+  progressPanel.hidden = !visible;
+  watchToggle.hidden = !visible;
+  reopenTasksButton.hidden = visible || !selectedTask;
+  reopenTasksButton.setAttribute("aria-expanded", String(visible));
+  setWatchCollapsed(visible);
+}
+
+function updateTaskRow(task) {
+  const { button, status, unread, completedStages } = task;
+  button.dataset.status = status;
+  button.toggleAttribute("data-unread", unread);
+  button.setAttribute("aria-current", String(task === selectedTask));
+  const statusLabel = status === "running"
+    ? `进行中 · ${stageNames[completedStages]}`
+    : unread ? "已完成 · 未读" : stageLabels[status];
+  const label = button.querySelector(".valuation-task-status");
+  label.textContent = statusLabel;
+  label.title = statusLabel;
+}
+
+function selectTask(task) {
+  const previous = selectedTask;
+  selectedTask = task;
+  task.unread = false;
+  if (previous && previous !== task) updateTaskRow(previous);
+  updateTaskRow(task);
+  renderTaskDetails(task);
+  if (previous !== task) progressBody.scrollTop = 0;
+}
+
+function runValuationDemo(task) {
+  task.status = "running";
+  task.completedStages = 0;
+  updateTaskRow(task);
+  if (task === selectedTask) renderTaskDetails(task);
+
+  let duration = 0;
+  const stageEndTimes = valuationStages.map(([, longDemoSeconds]) => {
+    duration += task.stock.code === longDemoStockCode ? longDemoSeconds * 1000 : 800;
+    return duration;
+  });
+  const startedAt = performance.now();
+
+  function advanceProgress() {
+    const elapsed = performance.now() - startedAt;
+    const completedStages = stageEndTimes.findIndex(end => elapsed < end);
+    if (completedStages === -1) {
+      try {
+        task.data = task.stock.code === pageStock ? structuredClone(valuationData) : simulatedValuationData(task.stock);
+        task.completedStages = stageNames.length;
+        task.completedAt = new Date();
+        archiveValuationTask(task);
+      } catch (error) {
+        task.status = "failed";
+        task.completedStages = stageNames.length - 1;
+        console.error(error);
+      }
+    } else {
+      task.completedStages = completedStages;
+      setTimeout(advanceProgress, Math.ceil(stageEndTimes[completedStages] - elapsed));
+    }
+    updateTaskRow(task);
+    if (task === selectedTask) renderTaskDetails(task);
+  }
+
+  setTimeout(advanceProgress, stageEndTimes[0]);
 }
 
 function startValuationDemo() {
-  if (progressTimer !== null) return;
-  completedStages = 0;
-  stageRows.forEach(row => { row.querySelector("details").open = false; });
-  showValuationView("progress");
-  refreshValuationProgress();
-  progressTimer = setInterval(() => {
-    completedStages++;
-    refreshValuationProgress();
-    if (completedStages < stageNames.length) return;
+  if (!valuationDialog.open) return;
+  const item = document.createElement("li");
+  const button = item.appendChild(document.createElement("button"));
+  button.type = "button";
+  button.className = "valuation-task";
+  const identity = button.appendChild(document.createElement("span"));
+  identity.appendChild(document.createElement("strong")).textContent = selectedStock.name;
+  identity.appendChild(document.createElement("small")).textContent =
+    `${selectedStock.code} · ${valuationTime.format(new Date())}`;
+  button.appendChild(document.createElement("span")).className = "valuation-task-status";
+  const task = { id: crypto.randomUUID(), stock: selectedStock, button, status: "running", completedStages: 0, unread: false };
+  button.addEventListener("click", () => selectTask(task));
+  taskList.append(item);
 
-    clearInterval(progressTimer);
-    progressTimer = null;
-    resultVersion++;
-    if (valuationDialog.dataset.view === "progress") showValuationResult();
-    else updateValuationActions();
-  }, 800);
-  updateValuationActions();
+  const firstTask = selectedTask === null;
+  const wasHidden = progressPanel.hidden;
+  if (firstTask) selectTask(task);
+  valuationDialog.close();
+  if (wasHidden) setProgressVisible(true);
+  if (firstTask) closeProgressButton.focus({ preventScroll: true });
+  else showValuationNotice(`${task.stock.name}已开始建模`);
+  runValuationDemo(task);
+}
+
+function hideValuationProgress() {
+  setProgressVisible(false);
+  reopenTasksButton.focus({ preventScroll: true });
 }
 
 function selectValuationProduct(product) {
@@ -1699,20 +2099,155 @@ function selectValuationProduct(product) {
   productPanels.forEach(panel => { panel.hidden = panel.dataset.valPanel !== product; });
 }
 
-function showValuationResult() {
-  openVersion = resultVersion;
-  showValuationView("result");
+function showValuationResult(task) {
+  if (task?.status !== "done") return;
+  resultTask = task;
+  const { stock, data, completedAt } = task;
+  const isWorkbookFixture = stock.code === pageStock;
+  openData = data;
   selectValuationProduct("workbook");
+  renderValuationArtifacts();
   renderValuationSheet(0);
-  updateValuationActions();
-  if (valuationDialog.open) productButtons[0].focus({ preventScroll: true });
+  result("[data-val-result-stock]").textContent = `${stock.name} · ${stock.code}`;
+  result("[data-val-snapshot]").hidden = !isWorkbookFixture;
+  const snapshot = result("[data-val-as-of]");
+  snapshot.textContent = valuationData.asOf.slice(0, 16);
+  snapshot.dateTime = valuationData.asOf.replace(" ", "T") + "+08:00";
+  const completed = result("[data-val-completed]");
+  completed.textContent = valuationDate.format(completedAt);
+  completed.dateTime = completedAt.toISOString();
+  const workbookName = `${stock.name}_估值模型`;
+  result("[data-val-sample]").hidden = isWorkbookFixture;
+  result("[data-val-workbook-name]").textContent = isWorkbookFixture ? `${workbookName}.xlsx` : `${workbookName}（模拟）`;
+  result("[data-val-workbook-status]").textContent = "云端工作簿 · 双击单元格编辑";
+  const download = result("[data-val-download]");
+  download.hidden = !isWorkbookFixture;
+  result("[data-val-download-unavailable]").hidden = isWorkbookFixture;
+  if (isWorkbookFixture) {
+    download.href = "output/20261109_103934_603893/瑞芯微_估值模型.xlsx";
+    download.download = `${workbookName}.xlsx`;
+  } else {
+    download.removeAttribute("href");
+  }
+  renderCloudStatus(task);
+  valuationResult.hidden = false;
+  main.inert = true;
+  compact.inert = true;
+  productButtons[0].focus({ preventScroll: true });
+}
+
+function renderCloudStatus(task) {
+  if (task !== resultTask) return;
+  cloudStatus.dataset.state = task.sync;
+  cloudStatus.querySelector("[data-val-cloud-text]").textContent = {
+    saving: "正在保存…", saved: "已保存到云文档", failed: "保存失败"
+  }[task.sync];
+  cloudStatus.querySelector("use").setAttribute("href", {
+    saving: "#i-clock", saved: "#i-cloud-check", failed: "#i-save-alert"
+  }[task.sync]);
+  cloudRetry.hidden = task.sync !== "failed";
+}
+
+function persistCloudDocument(task) {
+  clearTimeout(task.saveTimer);
+  const { id, stock, data, completedAt } = task;
+  try {
+    localStorage.setItem(cloudKeyPrefix + id, JSON.stringify({ id, stock, data, completedAt }));
+    task.sync = "saved";
+    cloudDocuments.set(id, task);
+  } catch {
+    task.sync = "failed";
+  }
+  renderCloudStatus(task);
+  return task.sync === "saved";
+}
+
+function archiveValuationTask(task) {
+  task.status = persistCloudDocument(task) ? "done" : "save-failed";
+  task.unread = task.status === "done" && (task !== selectedTask || progressPanel.hidden);
+}
+
+function scheduleCloudSave(task) {
+  clearTimeout(task.saveTimer);
+  task.sync = "saving";
+  renderCloudStatus(task);
+  task.saveTimer = setTimeout(() => persistCloudDocument(task), 350);
+}
+
+function restoreCloudDocuments() {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(cloudKeyPrefix)) continue;
+      try {
+        const record = JSON.parse(localStorage.getItem(key));
+        if (!record?.data?.sheets?.length || !record.stock || !record.id) continue;
+        cloudDocuments.set(record.id, {
+          ...record, completedAt: new Date(record.completedAt), status: "done", sync: "saved"
+        });
+      } catch {
+        continue;
+      }
+    }
+  } catch {
+    // The prototype can still show storage errors when it tries to save a task.
+  }
+}
+
+function openCloudDirectory() {
+  const documents = [...cloudDocuments.values()].sort((a, b) => b.completedAt - a.completedAt);
+  cloudFiles.replaceChildren(...documents.map(task => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "valuation-button";
+    button.textContent = `${task.stock.name} · ${valuationDate.format(task.completedAt)}`;
+    button.addEventListener("click", () => {
+      cloudDirectory.close();
+      showValuationResult(task);
+    });
+    return button;
+  }));
+  if (documents.length === 0) cloudFiles.textContent = "建模完成后，结果会自动出现在这里。";
+  cloudDirectory.showModal();
+}
+
+function showValuationNotice(message) {
+  clearTimeout(saveNoticeTimer);
+  valuationNotice.textContent = message;
+  saveNoticeTimer = setTimeout(() => { valuationNotice.textContent = ""; }, 3500);
+}
+
+function closeValuationResult() {
+  setValuationExpanded(false);
+  valuationResult.hidden = true;
+  main.inert = false;
+  compact.inert = false;
+  if (!progressPanel.hidden && !viewResultButton.hidden) viewResultButton.focus();
+  else if (!progressPanel.hidden) selectedTask.button.focus();
+  else if (!reopenTasksButton.hidden) reopenTasksButton.focus();
+  else document.querySelector("[data-val-open-cloud]").focus();
+}
+
+function simulatedValuationData(stock) {
+  const title = `${stock.name} · ${stock.code}`;
+  const values = [
+    [title, ""],
+    ["估值结果", "模拟产物，未计算财务预测或目标价"]
+  ];
+  return {
+    sheets: [{
+      name: "总结", widths: [180, 340], heights: { 1: 34 }, merges: ["A1:B1"],
+      styleIds: { A1: 2, A2: 3 }, values,
+      formulas: values.map(() => ["", ""])
+    }],
+    chapters: [{ heading: title, paragraphs: ["本次用于展示建模和查看产物的流程。"] }]
+  };
 }
 
 const columnLabel = column => String.fromCharCode(65 + column);
 const excelAddress = (row, column) => columnLabel(column) + (row + 1);
 
 function renderValuationSheet(index) {
-  const sheet = valuationData.sheets[index];
+  const sheet = openData.sheets[index];
   currentSheet = index;
   currentCell = null;
   const table = document.createElement("table");
@@ -1768,8 +2303,9 @@ function renderValuationSheet(index) {
   workbookGrid.replaceChildren(table);
   workbookGrid.scrollTop = workbookGrid.scrollLeft = 0;
   [...sheetTabs.children].forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
-  valuation("[data-val-active-sheet]").textContent = sheet.name;
-  selectValuationCell(table.querySelector(index === 0 ? '[data-cell="E8"]' : '[data-cell="A1"]'));
+  result("[data-val-active-sheet]").textContent = sheet.name;
+  const summaryCell = index === 0 ? table.querySelector('[data-cell="E8"]') : null;
+  selectValuationCell(summaryCell ?? table.querySelector("[data-cell]"));
 }
 
 function selectValuationCell(cell) {
@@ -1780,68 +2316,171 @@ function selectValuationCell(cell) {
   const address = cell.dataset.cell;
   const row = Number(address.slice(1)) - 1;
   const col = address.charCodeAt(0) - 65;
-  valuation("[data-val-address]").textContent = address;
-  valuation("[data-val-formula]").textContent = valuationData.sheets[currentSheet].formulas[row][col] || cell.textContent;
+  result("[data-val-address]").textContent = address;
+  const formula = openData.sheets[currentSheet].formulas[row][col];
+  cellInput.value = formula || cell.textContent;
+  cellInput.readOnly = Boolean(formula);
+  cellInput.title = formula ? "公式预览" : "修改内容后按回车保存";
 }
 
-valuationData.sheets.forEach((sheet, index) => {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "valuation-sheet-tab";
-  button.textContent = sheet.name;
-  button.addEventListener("click", () => renderValuationSheet(index));
-  sheetTabs.append(button);
-});
-const chapterList = valuation("[data-val-chapters]");
-const chapterNav = valuation("[data-val-chapter-nav]");
-const dossierPage = valuation("[data-val-dossier-page]");
-valuationData.chapters.forEach((chapter, index) => {
-  const section = document.createElement("section");
-  section.className = "valuation-dossier-chapter";
-  const heading = section.appendChild(document.createElement("h4"));
-  heading.id = "valuation-dossier-chapter-" + (index + 1);
-  heading.tabIndex = -1;
-  heading.textContent = chapter.heading;
-  chapter.paragraphs.forEach(text => { section.appendChild(document.createElement("p")).textContent = text; });
-  chapterList.append(section);
+function renderValuationArtifacts() {
+  sheetTabs.replaceChildren(...openData.sheets.map((sheet, index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "valuation-sheet-tab";
+    button.textContent = sheet.name;
+    button.addEventListener("click", () => renderValuationSheet(index));
+    return button;
+  }));
+  chapterList.replaceChildren();
+  chapterNav.replaceChildren();
+  dossierPage.scrollTop = 0;
+  openData.chapters.forEach((chapter, index) => {
+    const section = chapterList.appendChild(document.createElement("section"));
+    section.className = "valuation-dossier-chapter";
+    const heading = section.appendChild(document.createElement("h4"));
+    heading.id = "valuation-dossier-chapter-" + (index + 1);
+    heading.tabIndex = -1;
+    heading.textContent = chapter.heading;
+    const task = resultTask;
+    chapter.paragraphs.forEach((text, index) => {
+      const paragraph = section.appendChild(document.createElement("p"));
+      paragraph.textContent = text;
+      paragraph.contentEditable = "plaintext-only";
+      paragraph.setAttribute("aria-label", `${chapter.heading} 第 ${index + 1} 段`);
+      paragraph.addEventListener("input", () => {
+        chapter.paragraphs[index] = paragraph.innerText;
+        scheduleCloudSave(task);
+      });
+    });
 
-  const item = chapterNav.appendChild(document.createElement("li"));
-  const button = item.appendChild(document.createElement("button"));
-  button.type = "button";
-  button.textContent = chapter.heading;
-  button.setAttribute("aria-controls", heading.id);
-  button.addEventListener("click", () => {
-    dossierPage.scrollTop = section.offsetTop - 12;
-    heading.focus({ preventScroll: true });
+    const item = chapterNav.appendChild(document.createElement("li"));
+    const button = item.appendChild(document.createElement("button"));
+    button.type = "button";
+    button.textContent = chapter.heading;
+    button.setAttribute("aria-controls", heading.id);
+    button.addEventListener("click", () => {
+      dossierPage.scrollTop = section.offsetTop - 12;
+      heading.focus({ preventScroll: true });
+    });
   });
-});
-const snapshotTime = valuation("[data-val-as-of]");
-snapshotTime.textContent = valuationData.asOf.slice(0, 16);
-snapshotTime.dateTime = valuationData.asOf.replace(" ", "T");
+}
 
-valuationDialog.querySelectorAll("[data-val-start]").forEach(button => button.addEventListener("click", startValuationDemo));
+function openValuationStart(code) {
+  showValuationStock(code);
+  valuationDialog.showModal();
+}
+
+valuationTriggers.forEach(button => {
+  button.addEventListener("click", () => openValuationStart(pageStock));
+});
+progressPanel.querySelector("[data-val-new-task]").addEventListener("click", () => {
+  openValuationStart(selectedTask.stock.code);
+  toggleStockPicker(true);
+});
+
+stockPicker.addEventListener("click", () => toggleStockPicker(stockMenu.hidden));
+stockSearch.addEventListener("input", renderStockOptions);
+stockSearch.addEventListener("keydown", event => {
+  if (event.key !== "Enter" || event.isComposing) return;
+  event.preventDefault();
+  const firstMatch = stockOptions.querySelector("button");
+  if (stockOptions.children.length === 1) firstMatch.click();
+  else firstMatch?.focus();
+});
+stockOptions.addEventListener("click", event => {
+  const option = event.target.closest("[data-stock-code]");
+  if (!option) return;
+  showValuationStock(option.dataset.stockCode);
+  stockPicker.focus();
+});
+valuationDialog.addEventListener("cancel", event => {
+  if (!stockMenu.hidden) {
+    event.preventDefault();
+    toggleStockPicker(false);
+    stockPicker.focus();
+    return;
+  }
+});
+watchToggle.addEventListener("click", () => setWatchCollapsed(!watchContent.hidden));
+closeProgressButton.addEventListener("click", hideValuationProgress);
+reopenTasksButton.addEventListener("click", () => {
+  setProgressVisible(true);
+  selectTask(selectedTask);
+  selectedTask.button.scrollIntoView({ block: "nearest" });
+  selectedTask.button.focus({ preventScroll: true });
+});
+progressPanel.addEventListener("keydown", event => {
+  if (event.key !== "Escape") return;
+  event.preventDefault();
+  hideValuationProgress();
+});
+viewResultButton.addEventListener("click", () => showValuationResult(selectedTask));
+retryButton.addEventListener("click", () => {
+  selectedTask.button.focus();
+  if (selectedTask.status === "save-failed") {
+    archiveValuationTask(selectedTask);
+    updateTaskRow(selectedTask);
+    renderTaskDetails(selectedTask);
+  } else {
+    runValuationDemo(selectedTask);
+  }
+});
+result("[data-val-close-result]").addEventListener("click", () => {
+  if (resultTask.sync === "saved" || persistCloudDocument(resultTask)) closeValuationResult();
+  else closeConfirmation.showModal();
+});
+closeConfirmation.addEventListener("submit", event => {
+  const action = event.submitter?.value;
+  if (action !== "save" && action !== "discard") return;
+  event.preventDefault();
+  if (action === "save" && !persistCloudDocument(resultTask)) {
+    closeConfirmation.querySelector("#valuation-close-copy").textContent = "仍无法保存，请返回文档稍后重试。";
+    return;
+  }
+  closeConfirmation.close();
+  closeValuationResult();
+});
+valuation("[data-val-start]").addEventListener("click", startValuationDemo);
+result("[data-val-restart]").addEventListener("click", () => openValuationStart(resultTask.stock.code));
 productButtons.forEach(button => button.addEventListener("click", () => selectValuationProduct(button.dataset.valProduct)));
-expandButton.addEventListener("click", () => setValuationExpanded(valuationDialog.dataset.expanded !== "true"));
-cloudSaveButton.addEventListener("click", () => {
-  cloudSavedVersions.add(openVersion);
-  updateValuationActions();
-});
-previousButton.addEventListener("click", showValuationResult);
-taskButton.addEventListener("click", () => {
-  if (progressTimer === null) showValuationResult();
-  else showValuationView("progress");
-});
+expandButton.addEventListener("click", () => setValuationExpanded(valuationResult.dataset.expanded !== "true"));
+cloudRetry.addEventListener("click", () => persistCloudDocument(resultTask));
+document.querySelector("[data-val-open-cloud]").addEventListener("click", openCloudDirectory);
+restoreCloudDocuments();
+
 workbookGrid.addEventListener("click", event => selectValuationCell(event.target.closest("[data-cell]")));
+workbookGrid.addEventListener("dblclick", event => {
+  if (!event.target.closest("[data-cell]") || cellInput.readOnly) return;
+  cellInput.focus();
+  cellInput.select();
+});
+cellInput.addEventListener("change", () => {
+  if (!currentCell || cellInput.readOnly || currentCell.textContent === cellInput.value) return;
+  const address = currentCell.dataset.cell;
+  const row = Number(address.slice(1)) - 1;
+  const col = address.charCodeAt(0) - 65;
+  openData.sheets[currentSheet].values[row][col] = cellInput.value;
+  currentCell.textContent = cellInput.value;
+  scheduleCloudSave(resultTask);
+});
+cellInput.addEventListener("keydown", event => {
+  if (event.key === "Enter" && !event.isComposing) cellInput.blur();
+});
+window.addEventListener("pagehide", () => {
+  for (const task of cloudDocuments.values()) {
+    if (task.sync !== "saved") persistCloudDocument(task);
+  }
+});
 
 main.addEventListener("scroll", () => {
   const showCompact = main.scrollTop >= 175;
   if (showCompact === !compact.hidden) return;
   compact.hidden = !showCompact;
-  const actions = showCompact ? compactActions : quoteActions;
-  actions.prepend(quoteValuation);
+  const tabs = showCompact ? compactTabs : overviewTabs;
+  tabs.append(overviewValuation);
 }, { passive: true });
-window.addEventListener("resize", drawChart);
-drawChart();
+new ResizeObserver(drawChart).observe(document.querySelector("#chart"));
 </script>
 </body>
 </html>

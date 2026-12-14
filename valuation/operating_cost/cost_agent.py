@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
-from pydantic_ai import Agent, RunContext
+from pydantic_ai import Agent, RunContext, capture_run_messages
+from pydantic_ai.exceptions import UnexpectedModelBehavior
 
 from valuation.comein.comein import ComeinClient
 from valuation.operating_cost.schema import (
@@ -26,7 +27,8 @@ from valuation.segment_split.collect import _mcp_typed_search
 from valuation.segment_split.schema import SchemaError
 from valuation.segment_split.split_agent import _log, _log_messages
 from valuation.shared.env import build_chat_model
-from valuation.shared.io import dump_json, load_json, logs_dir, spec_dir
+from valuation.shared.io import active_segment_artifacts, dump_json, load_json, logs_dir, spec_dir
+from valuation.shared.repair import RepairRequest, capture_draft, is_output_error, output_error_details, repair_artifact
 
 MAX_SEARCHES = 4
 PEEK = 800
@@ -133,7 +135,7 @@ def _cost_instructions(ctx: RunContext[CostDeps]) -> str:
 cost_agent = Agent(
     output_type=CostDraft,
     deps_type=CostDeps,
-    retries=0,
+    retries={"tools": 0, "output": 1},
     instructions=_cost_instructions,
 )
 
@@ -205,10 +207,12 @@ def run_live_cost(run_dir: Path) -> dict:
             briefs_text=_load_cost_context(run_dir),
             search=_mcp_typed_search(mcp, calls, log_root, start=_start_from_hist(facts)),
         )
-        draft = compile_cost(deps, model=chat)
-        dump_json(log_root / "cost_raw.json", draft.model_dump())
-        dump_json(log_root / "cost_hits.json", {"queries": deps.queries, "hits": deps.hits})
-    dump_json(logs_dir(run_dir) / "search_log_cost.json", calls or deps.queries)
+        try:
+            draft = compile_cost(deps, model=chat, run_dir=run_dir)
+        finally:
+            dump_json(log_root / "cost_hits.json", {"queries": deps.queries, "hits": deps.hits})
+            dump_json(logs_dir(run_dir) / "search_log_cost.json", calls or deps.queries)
+    dump_json(log_root / "cost_raw.json", draft.model_dump())
     payload = draft.model_dump()
     payload["ts"] = datetime.now().isoformat(timespec="seconds")
     try:
@@ -219,22 +223,77 @@ def run_live_cost(run_dir: Path) -> dict:
     return card
 
 
-def compile_cost(deps: CostDeps, *, model=None) -> CostDraft:
+def compile_cost(deps: CostDeps, *, model=None, run_dir: Path | None = None) -> CostDraft:
     chat = model or build_chat_model()
     hint = ""
     last_errors: list[str] = []
+    previous = None
+    responses = []
     for attempt in range(1, 4):
         _log(deps, f"[cost] 写假设 第{attempt}次")
-        result = cost_agent.run_sync(_cost_user(deps, hint), deps=deps, model=chat)
+        with capture_run_messages() as messages:
+            try:
+                result = cost_agent.run_sync(_cost_user(deps, hint), deps=deps, model=chat)
+            except UnexpectedModelBehavior as exc:
+                if run_dir is None or not is_output_error(exc):
+                    raise
+                captured, responses = capture_draft(messages)
+                if captured is not None:
+                    previous = captured
+                last_errors = output_error_details(exc)
+                break
         _log_messages(deps, result.all_messages())
         draft = result.output
         last_errors = _cost_try_errors(deps, draft)
         if not last_errors:
             return draft
         _log(deps, "[cost] 不合法：" + "；".join(last_errors))
-        prev_json = json.dumps(draft.model_dump(), ensure_ascii=False)
+        previous = draft.model_dump()
+        prev_json = json.dumps(previous, ensure_ascii=False)
         hint = f"上次草稿：{prev_json}\n不合法：{'；'.join(last_errors)}。请基于已有材料修正上述问题。"
+    if run_dir is not None:
+        if not responses and previous is not None:
+            _, responses = capture_draft(result.all_messages())
+        return _repair_cost(run_dir, deps, chat, last_errors, previous, responses)
     raise SchemaError(last_errors or ["写成本假设失败"])
+
+
+def _repair_cost(run_dir: Path, deps: CostDeps, model, errors: list[str], draft: dict | None, responses: list[dict]) -> CostDraft:
+    evidence = {f"cost_hit:{i}": hit for i, hit in enumerate(_cost_hits_view(deps.hits, deps.company, limit=15), 1)}
+    tax_track = deps.hist_track.get("tax_rate") or {}
+    if tax_track:
+        evidence["historical_tax_rate"] = {"tax_rate": tax_track}
+    request = RepairRequest(
+        run_dir, "operating_cost", "cost_assumptions", deps.ticker, deps.company,
+        inputs={"facts": deps.facts, "stage_input": _cost_user(deps, "", include_hits=False)},
+        rules=("按原成本任务和 CostDraft 结构提交完整预测。补充税率须引用相关材料，"
+               "在理由中列明依据年份和预测推导。无税费依据时返回 unable。"
+               + json.dumps(CostDraft.model_json_schema(), ensure_ascii=False)),
+        evidence=evidence,
+    )
+
+    def validate(candidate, decision):
+        result = CostDraft.model_validate(candidate)
+        before = (draft or {}).get("tax_rate")
+        before = before if isinstance(before, dict) else {}
+        if any(before.get(year) != value for year, value in result.tax_rate.items()):
+            refs = [evidence[ref] for ref in decision.evidence_refs]
+            if not any("tax_rate" in doc or re.search(r"税率|税费|所得税|tax rate", str(doc), re.I) for doc in refs):
+                raise SchemaError(["补充或调整 tax_rate 须引用实际税费轨迹或研究片段"])
+            if not re.search(r"(?<!\d)20\d{2}(?!\d)", result.rationale):
+                raise SchemaError(["税率理由须标注依据年份和预测推导"])
+        available_titles = {hit.get("title") for hit in evidence.values()}
+        old_sources = (draft or {}).get("sources")
+        for item in result.sources:
+            if isinstance(old_sources, list) and item in old_sources:
+                continue
+            title = item.get("source_title") or item.get("title")
+            if not title or (title not in available_titles and title not in deps.briefs_text):
+                raise SchemaError([f"成本候选新增来源无法回查：{title}"])
+        require_cost(result.model_dump(), deps.facts)
+        return result
+
+    return repair_artifact(request, model=model, errors=errors, draft=draft, original_responses=responses, validate=validate)
 
 
 def _cost_try_errors(deps: CostDeps, draft: CostDraft) -> list[str]:
@@ -245,10 +304,10 @@ def _cost_try_errors(deps: CostDeps, draft: CostDraft) -> list[str]:
     return []
 
 
-def _cost_user(deps: CostDeps, hint: str) -> str:
+def _cost_user(deps: CostDeps, hint: str, *, include_hits: bool = True) -> str:
     from valuation.shared.markets import is_foreign, forecast_keys
     hits_block = ""
-    if deps.hits:
+    if include_hits and deps.hits:
         hits_json = json.dumps(_cost_hits_view(deps.hits, deps.company, limit=15), ensure_ascii=False)
         hits_block = f"【已检索卖方材料】\n{hits_json}\n"
     if is_foreign(deps.facts):
@@ -292,7 +351,9 @@ def _load_cost_context(run_dir: Path) -> str:
 def _load_segment_revenue(run_dir: Path) -> str:
     root = spec_dir(run_dir)
     lines: list[str] = []
-    for path in sorted(root.glob("forecast_notes_*.json")):
+    for path in active_segment_artifacts(root, "forecast_notes"):
+        if not path.is_file():
+            continue
         card = load_json(path)
         name = str(card.get("segment") or path.stem.replace("forecast_notes_", ""))
         hist = (card.get("historical_data") or {}).get("分部收入") or {}
@@ -306,7 +367,9 @@ def _load_segment_revenue(run_dir: Path) -> str:
 def _load_briefs(run_dir: Path) -> str:
     root = spec_dir(run_dir)
     blocks: list[str] = []
-    for path in sorted(root.glob("research_brief_*.json")):
+    for path in active_segment_artifacts(root, "research_brief"):
+        if not path.is_file():
+            continue
         brief = load_json(path)
         name = str(brief.get("segment") or path.stem.replace("research_brief_", ""))
         blocks.append(f"—— {name} ——\n{format_brief_for_forecast(brief)}")

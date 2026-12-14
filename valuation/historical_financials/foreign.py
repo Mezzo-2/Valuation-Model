@@ -223,6 +223,18 @@ def _code(code: str) -> str:
     return code.zfill(5) if hk and code.isdigit() else code
 
 
+def match_foreign_quote(payload: dict, ticker: str) -> dict:
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        info = row.get("standardized_info") or {}
+        code = info.get("stockFullCode") or info.get("stock_full_code") or row.get("query")
+        if code and _code(str(code)) == _code(ticker):
+            return row
+    return {}
+
+
 def report_metadata(hits: list[dict], *, ticker: str, fiscal_year: str) -> dict:
     """只识别明确的列报币种句和证券登记行；不清洗年报财务金额。"""
     currencies, ratios, sources = set(), set(), []
@@ -263,7 +275,7 @@ def report_metadata(hits: list[dict], *, ticker: str, fiscal_year: str) -> dict:
 
 
 def fetch_foreign(run_dir: Path, *, ticker: str, company: str) -> dict:
-    from valuation.historical_financials.company_info import build_company_info
+    from valuation.historical_financials.company_info import MARKET_QUOTE_FIELDS, build_company_info
     from valuation.historical_financials.fetch import _market_from_price
     market = market_of(ticker)
     aliases = query_fields(market)
@@ -278,7 +290,7 @@ def fetch_foreign(run_dir: Path, *, ticker: str, company: str) -> dict:
             dump_json(log / f"foreign_{table}.json", result)
             payloads.append(result)
         try:
-            price = mcp.price_performance([ticker], include=["regular_market", "market_value", "valuation", "standardized_info"])
+            price = mcp.price_performance([ticker], include=list(MARKET_QUOTE_FIELDS))
         except Exception as exc:
             price = {"data": []}
             dump_json(log / "price_error.json", {"error_type": type(exc).__name__})
@@ -309,14 +321,15 @@ def fetch_foreign(run_dir: Path, *, ticker: str, company: str) -> dict:
             facts["unit"] = {"CNY": "亿元人民币", "USD": "亿美元", "HKD": "亿港元"}[facts["currency"]]
             facts["eps_unit"] = f"{facts['currency']}/普通股"
     facts["metadata_sources"] = metadata.get("sources", [])
+    quote = match_foreign_quote(price, ticker)
+    matched_price = {"data": [quote]} if quote else {"data": []}
     try:
-        _, facts["market"], facts["as_of"] = _market_from_price(price, ticker=ticker, company=company)
+        _, facts["market"], facts["as_of"] = _market_from_price(matched_price, ticker=ticker, company=company)
     except (SystemExit, ValueError):
         facts["notes"]["market_missing"] = "行情或当前股数缺失；财务底稿保留，完整估值需补齐。"
-    quote = next((r for r in price.get("data", []) if _code(r.get("standardized_info", {}).get("stockFullCode", r.get("query", ""))) == _code(ticker)), {})
     std = quote.get("standardized_info") or {}
     facts["trading_currency"] = std.get("currency")
-    facts["company_info"] = build_company_info(details, price, ticker=ticker, company=company)
+    facts["company_info"] = build_company_info(details, matched_price, ticker=ticker, company=company)
     # 比例和原币种均需要来源支持；缺少时底稿可生成，估值环节明确指出缺口。
     ratio = std.get("ordinarySharesPerADS") or std.get("adsRatio")
     if ratio is not None:

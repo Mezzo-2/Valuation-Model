@@ -4,11 +4,11 @@ from pathlib import Path
 
 from valuation.research_dossier.schema import SchemaError as CoverSchemaError, require_summary_notes
 from valuation.segment_split.schema import SchemaError, require_consensus, require_split
-from valuation.shared.io import load_json, safe_segment_filename, spec_dir
+from valuation.shared.io import load_json, segment_artifact, spec_dir
 from valuation.workbook.adapt import adapt_consensus, adapt_split
 
 
-def load_spec(run_dir: Path, *, require_notes: bool = False) -> dict:
+def load_spec(run_dir: Path, *, require_notes: bool = False, load_dcf: bool = True) -> dict:
     root = spec_dir(run_dir)
     facts = load_json(root / "facts.json")
     try:
@@ -25,10 +25,7 @@ def load_spec(run_dir: Path, *, require_notes: bool = False) -> dict:
         name = str(seg.get("name") or "").strip()
         if not name:
             continue
-        path = root / f"forecast_notes_{safe_segment_filename(name)}.json"
-        if not path.is_file():
-            alt = root / f"forecast_notes_{name}.json"
-            path = alt if alt.is_file() else path
+        path = segment_artifact(root, "forecast_notes", name)
         if not path.is_file():
             missing.append(name)
             continue
@@ -73,7 +70,7 @@ def load_spec(run_dir: Path, *, require_notes: bool = False) -> dict:
         except CoverSchemaError as exc:
             raise SystemExit("summary_notes 未通过校验:\n  " + "\n  ".join(exc.errors)) from exc
     dcf_path = root / "dcf_inputs.json"
-    if dcf_path.is_file():
+    if load_dcf and dcf_path.is_file():
         from valuation.dcf.calculate import calculate_dcf
         spec["dcf_inputs"] = load_json(dcf_path)
         state_path = root / "run_state.json"

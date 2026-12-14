@@ -10,7 +10,7 @@ from unittest.mock import patch
 from valuation.research_dossier.analyst_agent import (
     AnalystDeps,
     CoverPoint,
-    DossierDraft,
+    SummaryDraft,
     _brief_context,
     _dossier_instructions,
     compile_dossier,
@@ -27,7 +27,11 @@ OUTLOOK = "2026E交付达到计划时，归母利润预计为20.0亿元。"
 RISK = "若订单验收延后，2026E收入100.0亿元预测需下修。"
 
 
-def _draft() -> DossierDraft:
+class ExampleDraft(SummaryDraft):
+    markdown: str
+
+
+def _draft() -> ExampleDraft:
     logic = "公司需要先完成交付和验收，才能把订单转化为收入；这也是判断增长持续性的关键。" * 10
     outlook = "产能、交付和客户验收共同决定收入确认节奏；费用与成本仍需用季度结果检验。" * 15
     counter = "另一种解释是订单仍在增加，但验收时间比预测更晚，使收入和利润跨期确认。" * 4
@@ -76,7 +80,7 @@ def _draft() -> DossierDraft:
 ## 八、主要风险
 1. 验收推迟。{RISK}
 """
-    return DossierDraft(
+    return ExampleDraft(
         markdown=markdown,
         thesis=[CoverPoint(title="订单转化", text=THESIS)],
         outlook=[CoverPoint(title="交付兑现", text=OUTLOOK)],
@@ -104,7 +108,7 @@ class ResearchDossierTests(unittest.TestCase):
         notes["outlook"][0]["text"] = THESIS
         self.assertEqual(validate_dossier(markdown, snapshot, notes), [])
 
-    def test_dossier_and_summary_are_generated_in_one_model_call(self):
+    def test_summary_is_generated_from_validated_markdown(self):
         draft = _draft()
         deps = AnalystDeps(
             company="样例公司",
@@ -114,11 +118,13 @@ class ResearchDossierTests(unittest.TestCase):
             pack_text="已核对的模型输入",
             verbose=False,
         )
-        result = SimpleNamespace(output=draft, all_messages=lambda: [])
-        with patch("valuation.research_dossier.analyst_agent.dossier_agent.run_sync", return_value=result) as run:
-            with patch("valuation.research_dossier.analyst_agent._log_messages"):
+        body = SimpleNamespace(output=draft.markdown, all_messages=lambda: [])
+        summary = SimpleNamespace(output=SummaryDraft.model_validate(draft.model_dump()), all_messages=lambda: [])
+        with patch("valuation.research_dossier.analyst_agent.dossier_agent.run_sync", return_value=body):
+            with patch("valuation.research_dossier.analyst_agent.summary_agent.run_sync", return_value=summary) as run:
                 markdown, notes = compile_dossier(deps, model=object())
         self.assertEqual(run.call_count, 1)
+        self.assertIn(markdown, run.call_args.args[0])
         self.assertEqual(notes["thesis"][0]["text"], THESIS)
         self.assertIn("## 七、反证与跟踪", markdown)
 

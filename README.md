@@ -33,9 +33,9 @@ python3 -m venv .venv
 
 # 2. 启动完整估值（全自动一步跑通 10 个阶段，直接生成 Excel 与研究底稿）
 # A 股示例：
-.venv/bin/python -m valuation --ticker 300750 --name 宁德时代
+.venv/bin/python -m valuation --ticker 002475.SZ --name 立讯精密
 # 港股示例：
-.venv/bin/python -m valuation --ticker hk09992 --name 泡泡玛特
+.venv/bin/python -m valuation --ticker 02475.HK --name 立讯精密
 # 美股示例：
 .venv/bin/python -m valuation --ticker usAAPL --name 苹果
 
@@ -73,13 +73,13 @@ Comein 读 `~/.cursor/mcp.json` 的 `comein-mcp-all`，或环境变量 `VALUATIO
 执行 `.venv/bin/python -m valuation --ticker <代码> --name <名称>` 后，程序按以下顺序自动推进（无人工审核挂起点）：
 
 1. `historical_financials`：拉取近 3 个完整年度财报与最新行情快照，写入 `facts.json`、`company_info.json`。
-2. `segment_split`：确认券商拆分口径并直接锁定分部名单（支持 `source_terms` 同义词回指），写入 `split_plan.json`。
-3. `historical_fill`：按确认名单补搜各历史年分部收入（券商推算微尾差由 Agent 自行轧平，真实局部披露或年报直接披露差额自动补齐 `XX其他`）。若子项各历史年都因缺数据被填为兜底零，撤销该无依据下钻；该父项没有其余有效具名子项时恢复年报父项及其历史收入，并同步预测名单。有来源支持的真实零收入保留。写入 `segment_split_notes.json`，无依据零占位不得进入预测。
+2. `segment_split`：结合历年原始披露和研报，由 Agent 提出候选分部并写入 `split_plan.json`。
+3. `historical_fill`：由 Agent 确定最终分部并提交各年收入、来源和算式，可根据证据调整候选名单。程序复核可定位的原始金额、算式和逐年营业收入合计，差异交给 Agent 修订。通过后把提交的名单和金额写入 `segment_split_notes.json`。
 4. `segment_research`：逐分部运行 `brief_agent`（核心分部多轮检索、残差分部收敛至 1~2 次）生成 `research_brief_<分部>.json`，再由 `forecast_agent` 选定预测方法并生成 `forecast_notes_<分部>.json`，最后汇总为 `forecast_notes.json`。
 5. `operating_cost`：基于历史成本费用率轨迹检索卖方假设，生成 `cost_assumptions.json`。
 6. `peer_valuation`：拉取本公司一致预期（`consensus_estimates.json`），提名同业并拉取 `peForward`；结合已有经营预测、同业财务指标和按需补查的研究，筛选核心池并独立给出合理PE及简要理由，写入 `comps_spec.json`。
 7. `dcf`：补取现金流校准数据、国债收益率、Beta序列及附注，整理有来源的假设，生成 `dcf_inputs.json` 和 `dcf_results.json`；原PE模式跳过。
-8. `research_dossier`：自动计算共识分歧归因（`consensus_attribution.json`）与全模型快照（`snapshot.json`），由分析师 Agent 一次生成八章深度底稿 `research_dossier.md` 与封面要点 `summary_notes.json`；估值章包含DCF交叉验证。
+8. `research_dossier`：自动计算共识分歧归因（`consensus_attribution.json`）与全模型快照（`snapshot.json`），先生成并校验八章底稿 `research_dossier.md`，再从正文提取封面要点 `summary_notes.json`。估值章包含 DCF 交叉验证。
 9. `build`：根据落盘 JSON 一次性编译带动态公式的 Excel 工作表 `<公司名>_估值模型.xlsx`。完整模式在原7表上增加 `DCF估值`，WACC计算位于该页右侧，共8张工作表。
 10. `certify`：对生成的 Excel 执行公式引用、跨表锚点与历史/预测勾稽检验，输出 `certify.json`。
 

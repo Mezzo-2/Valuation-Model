@@ -1,24 +1,22 @@
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from valuation.shared.io import dump_json, load_json
 
 
 STATE_NAME = "run_state.json"
 
 
 def load_state(run_dir: Path) -> dict[str, Any]:
-    path = run_dir / STATE_NAME
-    return json.loads(path.read_text(encoding="utf-8"))
+    return load_json(run_dir / STATE_NAME)
 
 
 def save_state(run_dir: Path, state: dict[str, Any]) -> None:
     state["updated_at"] = datetime.now(timezone.utc).isoformat()
-    (run_dir / STATE_NAME).write_text(
-        json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    dump_json(run_dir / STATE_NAME, state)
 
 
 def new_state(

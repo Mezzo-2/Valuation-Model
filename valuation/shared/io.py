@@ -1,20 +1,37 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
+from fcntl import LOCK_EX, flock
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 OUTPUT_DIR = PROJECT_ROOT / "output"
+BATCH_OUTPUT_DIR = OUTPUT_DIR / "valuation-tests"
 
 
 def dump_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temporary = path.with_name(f".{uuid4().hex}.tmp")
+    try:
+        temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def load_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+@contextmanager
+def exclusive_file_lock(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("ab") as lock:
+        flock(lock, LOCK_EX)
+        yield
 
 
 def spec_dir(run_dir: Path) -> Path:
@@ -46,6 +63,24 @@ def _safe_filename(text: str | None) -> str:
 def safe_segment_filename(segment: str) -> str:
     text = str(segment or "").strip().replace("/", "／").replace("\\", "＼")
     return _safe_filename(text) or "未命名分部"
+
+
+def segment_artifact(root: Path, prefix: str, segment: str) -> Path:
+    current = root / f"{prefix}_{safe_segment_filename(segment)}.json"
+    if current.is_file():
+        return current
+    legacy = root / f"{prefix}_{segment}.json"
+    if legacy.resolve().is_relative_to(root.resolve()) and legacy.is_file():
+        return legacy
+    return current
+
+
+def active_segment_artifacts(root: Path, prefix: str) -> list[Path]:
+    notes_path = root / "segment_split_notes.json"
+    if not notes_path.is_file():
+        return sorted(root.glob(f"{prefix}_*.json"))
+    return [segment_artifact(root, prefix, row["name"])
+            for row in load_json(notes_path).get("final_segments", []) if row.get("name")]
 
 
 def dossier_path(run_dir: Path, company: str | None = None) -> Path:

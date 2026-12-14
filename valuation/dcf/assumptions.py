@@ -10,7 +10,9 @@ from typing import Callable, Literal
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
 
+from valuation.dcf.bridge import complete_bridge, missing_bridge
 from valuation.dcf.calculate import validate_inputs, valuation_date
+from valuation.dcf.fetch import bridge_disclosures, historical_cashflow
 from valuation.shared.env import build_chat_model
 from valuation.shared.io import dump_json, load_json
 from valuation.shared.operating import operating_from_spec
@@ -20,7 +22,7 @@ class DcfDraft(BaseModel):
     cashflow: dict[str, dict[str, float | None]]
     terminal: dict[str, float | None]
     capital_cost: dict
-    bridge: dict[str, float | None]
+    bridge: dict[str, float | None] | None = None
     period_end_dates: dict[str, str]
     financial_company: bool = False
     evidence: dict[str, dict[str, str]] = Field(default_factory=dict, description='可沿用原来源；其他参数的详细理由选填')
@@ -61,7 +63,8 @@ CFO不能直接当FCFF。Capex投入为正数，确认资本化研发/无形资�
 Rf和Beta优先采用提供的值，保留时点限制。晚于估值日的新披露不用作基准事实，接口回填日与原披露日分开。
 有息债务不取总负债，现金须考虑受限与最低经营现金；非经营资产不重复计值。
 可采用明确研究假设，包括不单独加回非经营资产或未识别其他索取权时取0，整体或特殊事项简短说明即可；
-未知关键量不自动填0。多地上市（如A+H）直接按当前股票归属地的行情与总股本计算，无特殊修正时不填ordinary_shares_mn或equity_value覆盖，直接引用行情输入。金融企业标记不适用。
+现金、受限现金、借款与非控股权益优先采用估值日前最近一期已披露的余额，按报表币种换算成亿。估值日余额未公布时，沿用最近可用余额或结合经营规模、利息及负债结构给出数值估计。同期流动和非流动借款可相加，已包含的债券不重复计入，说明租赁口径。价值桥接七项都要给数值，在 evidence 中按 bridge.字段名记录 source、date、rationale，推算项标记 kind=estimate。
+多地上市（如A+H）直接按当前股票归属地的行情与总股本计算，无特殊修正时不填ordinary_shares_mn或equity_value覆盖，直接引用行情输入。金融企业标记不适用。
 稳态辅助年不是第四年详细预测。WACC须大于g，三年比率可以相同，不刻意制造变化。
 rationale写中文财务判断，不描述自己执行的任务，不列所有字段名，也不为接近PE而调整参数。""")
 
@@ -171,10 +174,12 @@ def _source_errors(draft, deps):
     return errors
 
 
-def propose(spec, collected, *, mcp=None, run_dir=None, model=None):
+def propose(spec, collected, *, mcp=None, run_dir=None, model=None, use_previous=True):
     facts = spec['facts']
-    from valuation.dcf.fetch import historical_cashflow
-    calibration = historical_cashflow(facts, collected.get('financial_records') or [])
+    all_records = collected.get('financial_records') or []
+    records = [row for row in all_records
+               if row.get('availability') != 'published_after_valuation_date']
+    calibration = historical_cashflow(facts, records)
     revenue, pnl = operating_from_spec(spec)
     beta = dict(collected.get('beta') or {})
     beta.pop('pairs', None)
@@ -183,8 +188,9 @@ def propose(spec, collected, *, mcp=None, run_dir=None, model=None):
                    _searcher(mcp, facts, log_dir) if mcp is not None and log_dir is not None else None)
     package = {'facts': facts,
                'forecast': {p: {'revenue': revenue[p], 'ebit': pnl[p]['ebit']} for p in facts['forecast_periods']},
-               'collected': {**collected, 'beta': beta, 'historical_cashflow': calibration}, 'cost': spec['cost'],
-               'existing': _existing_context(run_dir)}
+               'collected': {**collected, 'beta': beta, 'financial_records': records,
+                             'historical_cashflow': calibration}, 'cost': spec['cost'],
+               'existing': _existing_context(run_dir) if use_previous else {}}
     prompt = '负责完整DCF，重点补搜Capex，其余参数轻量整合。资料截止日以行情估值日为准。\n' + json.dumps(package, ensure_ascii=False)
     chat = model or build_chat_model()
     result = agent.run_sync(prompt, deps=deps, model=chat)
@@ -195,10 +201,37 @@ def propose(spec, collected, *, mcp=None, run_dir=None, model=None):
     if deps.search is not None and not deps.queries:
         errors.append('本轮尚未检索Capex，请进行一次针对性检索后完成DCF')
     if errors:
-        result = agent.run_sync(prompt + '\n已有草稿：' + json.dumps(inputs, ensure_ascii=False) +
-                                '\n请仅修正：' + '；'.join(errors), deps=deps, model=chat)
-        draft = result.output.model_dump()
-        inputs.update(draft)
+        missing = missing_bridge(draft['bridge'])
+        bridge_context = ''
+        if missing and not draft['financial_company']:
+            docs = (bridge_disclosures(facts, records, missing, mcp, log_dir)
+                    if mcp is not None and log_dir is not None else [])
+            bridge_context = ('\n待补的价值桥接项目：' + json.dumps(missing, ensure_ascii=False)
+                              + '\n补查的财报余额附注：' + json.dumps(docs, ensure_ascii=False)
+                              + '\n核对报告期、披露日、币种与口径。能取披露余额时直接采用。'
+                                '估值日无新报表时可以沿用最近有据可查的余额，并写明出处及估计依据。'
+                                '仍缺直接披露时，根据历史余额、利息支出或经营规模估算，说明公式及取值依据。'
+                                '最低经营现金按资金周转及营运规模给出数值假设。'
+                                '没有证据支持单独加回非经营资产或扣减其他索取权时，可明确假设该调整为0。'
+                                '更新已解决事项的 open_gaps 和 rationale。')
+        try:
+            result = agent.run_sync(prompt + '\n已有草稿：' + json.dumps(inputs, ensure_ascii=False) +
+                                    '\n请仅修正：' + '；'.join(errors) + bridge_context, deps=deps, model=chat)
+        except Exception as exc:
+            deps.errors.append(f'DCF草稿修正失败：{type(exc).__name__}')
+        else:
+            revised = result.output.model_dump()
+            revised['bridge'] = revised['bridge'] or {}
+            for key in missing_bridge(revised['bridge']):
+                if key in missing:
+                    continue
+                revised['bridge'][key] = draft['bridge'][key]
+                path = f'bridge.{key}'
+                if path in draft['evidence']:
+                    revised['evidence'][path] = draft['evidence'][path]
+            draft = revised
+            inputs.update(draft)
+    complete_bridge(facts, inputs, all_records)
     final_errors = _source_errors(draft, deps)
     if deps.search is not None and not deps.queries:
         final_errors.append('Capex检索尚未执行，本轮仅采用已有材料估计')

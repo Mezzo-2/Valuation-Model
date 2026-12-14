@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 from openpyxl import Workbook
 
-from valuation.historical_financials.foreign import currency_of_unit, decode_financials, quantity, report_metadata
+from valuation.historical_financials.company_info import MARKET_QUOTE_FIELDS, PCT_MARKET_KEYS
+from valuation.historical_financials.foreign import currency_of_unit, decode_financials, fetch_foreign, quantity, report_metadata
 from valuation.operating_cost.schema import require_cost
 from valuation.shared.markets import (expenses, foreign_pnl, label, market_of,
     register_labels, valuation_factor, validate_pe_basis)
@@ -81,6 +82,38 @@ def integration_spec(market="US"):
 
 
 class ForeignFactsTests(unittest.TestCase):
+    def test_market_snapshot_uses_matched_quote_and_keeps_zero_return(self):
+        for market, ticker, currency in [('HK', 'hk01234', 'HKD'), ('US', 'usTEST', 'USD')]:
+            with self.subTest(market=market), tempfile.TemporaryDirectory() as directory:
+                quote = {
+                    'standardized_info': {
+                        'stockFullCode': ticker, 'snapshotDate': '2026-11-23', 'currency': currency,
+                    },
+                    'regular_market': {'latestPrice': 10},
+                    'market_value': {'totalShare': 1000000000},
+                    'period_change': {'pctChange': 0, 'period_return_1w': '2%', 'periodReturn1m': '-'},
+                }
+                with patch('valuation.historical_financials.foreign.ComeinClient') as client:
+                    mcp = client.return_value.__enter__.return_value
+                    mcp.finance_search.side_effect = replies(market) * 2
+                    mcp.price_performance.return_value = {'data': [
+                        {'standardized_info': {'stockFullCode': 'usOTHER'}}, quote,
+                    ]}
+                    mcp.stock_details.return_value = {'data': [
+                        {'standardized_info': {'stock_full_code': ticker}},
+                    ]}
+                    result = fetch_foreign(Path(directory), ticker=ticker, company='样例')
+                mcp.price_performance.assert_called_once_with([ticker], include=list(MARKET_QUOTE_FIELDS))
+                self.assertIn('period_change', MARKET_QUOTE_FIELDS)
+                info = result['company_info']['market']
+                self.assertEqual(info['as_of'], result['market']['快照日期'])
+                self.assertEqual(info['as_of'], '2026-11-23')
+                self.assertEqual(info['price'], result['market']['当前股价'])
+                self.assertEqual(info['chg_1d'], 0)
+                self.assertEqual(info['chg_1w'], 0.02)
+                self.assertNotIn('chg_1m', info)
+                self.assertEqual(PCT_MARKET_KEYS.intersection(info), {'chg_1d', 'chg_1w'})
+
     def test_chinese_dollar_presentation_currency(self):
         meta = report_metadata([{"title": "公司：2025年年報", "viewpoint":
             "該等合併財務報表以美元列報，美元為本公司的功能貨幣及本集團的列報貨幣。",

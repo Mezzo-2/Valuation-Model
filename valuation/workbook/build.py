@@ -142,7 +142,15 @@ def build_workbook(run_dir: Path) -> Path:
     out = artifacts_dir(run_dir)
     out.mkdir(parents=True, exist_ok=True)
     path = out / workbook_filename(facts.get("company"), facts.get("ticker"))
-    wb.save(path)
+    from tempfile import NamedTemporaryFile
+
+    with NamedTemporaryFile(dir=out, prefix=".workbook-", suffix=".xlsx", delete=False) as temporary:
+        temporary_path = Path(temporary.name)
+    try:
+        wb.save(temporary_path)
+        temporary_path.replace(path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
     return path
 
 
@@ -318,7 +326,9 @@ def _split(wb: Workbook, spec: dict) -> None:
         )
         ws.cell(row=row, column=2 + i, value=f"={parts}")
     mark_subtotal(ws, row, 1, 1 + len(hist), line=True)
-    row += 2
+    footnote_row = row + 1
+    write_spacer(ws, row + 2)
+    row += 3
     for label, text in (
         ("拆分逻辑", split["split_logic"]),
         ("结构变化", split["structure_change"]),
@@ -350,6 +360,12 @@ def _split(wb: Workbook, spec: dict) -> None:
     ws.column_dimensions[get_column_letter(last)].width = 28
     apply_number_formats(ws, set(), last, last)
     paint_stub_column(ws, 1, NEAR)
+    ws.merge_cells(start_row=footnote_row, start_column=1, end_row=footnote_row, end_column=last)
+    write_note(ws, footnote_row, 1, "分部父口径按最新年报划分。历史重分类按可比口径调整，金额可能与原年报披露不同。")
+    footnote = ws.cell(row=footnote_row, column=1)
+    apply_structure_style(ws, [footnote], "footnote")
+    footnote.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+    ws.row_dimensions[footnote_row].height = 21
     finish_sheet(ws)
 
 
@@ -365,6 +381,7 @@ def _revenue(wb: Workbook, spec: dict) -> None:
     row = write_first_section_header(ws, [*periods, "单位", "备注"])
     unit_col = last - 1
     note_col = last
+    note_width = 64
     groups, company_res = build_split_groups(split)
 
     def write_assumption(seg: dict) -> None:
@@ -391,7 +408,11 @@ def _revenue(wb: Workbook, spec: dict) -> None:
             ws.cell(row=row, column=1, value=field)
             ws.cell(row=row, column=unit_col, value=assume_unit(field) or build_unit(field, unit_meta))
             if field == spec.assume_anchor:
-                write_note(ws, row, note_col, fc.get("final_rationale") or "")
+                rationale = " ".join(
+                    line.strip() for line in str(fc.get("final_rationale") or "").splitlines() if line.strip()
+                )
+                if rationale:
+                    write_note(ws, row, note_col, rationale)
             rows[field] = row
             row += 1
         seg["_rows"] = rows
@@ -459,7 +480,7 @@ def _revenue(wb: Workbook, spec: dict) -> None:
     mark_subtotal(ws, total_row, 1, unit_col - 1, line=True)
     write_sheet_title(ws, facts["company"], last)
     set_col_widths(ws, last, first=32, other=13)
-    ws.column_dimensions[get_column_letter(note_col)].width = 42
+    ws.column_dimensions[get_column_letter(note_col)].width = note_width
     ratio = set()
     for r in range(3, ws.max_row + 1):
         lab = str(ws.cell(row=r, column=1).value or "")
@@ -467,8 +488,6 @@ def _revenue(wb: Workbook, spec: dict) -> None:
             ratio.add(r)
     apply_number_formats(ws, ratio, last, note_col)
     paint_stub_column(ws, 1, NEAR)
-    if is_foreign(facts):
-        _fit_market_labels(ws, [note_col])
     finish_sheet(ws)
 
 
@@ -497,7 +516,7 @@ def _write_revenue_build(ws, row, seg, forecasts, hist, fcst, periods, last, uni
             prev = hist[i - 1]
             cur = cell_ref_at(ws, rev_row, year)
             pri = cell_ref_at(ws, rev_row, prev)
-            ws.cell(row=grow_rev, column=_pcol(periods, year), value=ratio_formula(cur, pri, growth=True, guarded=guarded))
+            ws.cell(row=grow_rev, column=_pcol(periods, year), value=ratio_formula(cur, pri, growth=True, guarded=guarded or year in hist))
         for i, year in enumerate(fcst):
             prev = hist[-1] if i == 0 else fcst[i - 1]
             g = cell_ref_at(ws, grow_rev, year)
@@ -551,7 +570,7 @@ def _write_revenue_build(ws, row, seg, forecasts, hist, fcst, periods, last, uni
                         continue
                     cur = cell_ref_at(ws, rows[f"构建_{field}"], year)
                     pri = cell_ref_at(ws, rows[f"构建_{field}"], hist[i - 1])
-                    ws.cell(row=assume_row, column=_pcol(periods, year), value=ratio_formula(cur, pri, growth=True, guarded=guarded))
+                    ws.cell(row=assume_row, column=_pcol(periods, year), value=ratio_formula(cur, pri, growth=True, guarded=guarded or year in hist))
                 for year in fcst:
                     write_input(
                         ws,
@@ -585,7 +604,7 @@ def _write_revenue_build(ws, row, seg, forecasts, hist, fcst, periods, last, uni
             continue
         cur = cell_ref_at(ws, rows["分部收入"], year)
         pri = cell_ref_at(ws, rows["分部收入"], periods[i - 1])
-        ws.cell(row=row, column=_pcol(periods, year), value=ratio_formula(cur, pri, growth=True, guarded=guarded))
+        ws.cell(row=row, column=_pcol(periods, year), value=ratio_formula(cur, pri, growth=True, guarded=guarded or year in hist))
     return row + 1
 
 
@@ -629,8 +648,6 @@ def _cost(wb: Workbook, spec: dict) -> None:
             write_note(ws, row, last, cost["rationale"])
         row += 1
 
-    if foreign:
-        _wrap_note_block(ws, 3, row-1, last, cost["rationale"])
     write_section_row(ws, row, ["成本毛利区"], last)
     row += 1
     ws.cell(row, 1, "营业收入")
@@ -681,7 +698,6 @@ def _cost(wb: Workbook, spec: dict) -> None:
     apply_number_formats(ws, ratio_rows, last, last)
     paint_stub_column(ws, 1, NEAR)
     finish_sheet(ws)
-    if foreign: ws.cell(3, last).alignment = Alignment(wrap_text=True, vertical="top")
     _format_market_numbers(ws, facts, ((1, 2, last-1),))
 
 
@@ -805,7 +821,6 @@ def _pnl(wb: Workbook, spec: dict) -> None:
     )
     paint_stub_column(ws, 1, NEAR)
     finish_sheet(ws)
-    if foreign: ws.cell(3, last).alignment = Alignment(wrap_text=True, vertical="top")
     _format_market_numbers(ws, facts, ((1, 2, last-1),))
 
 
@@ -1340,7 +1355,7 @@ def _format_summary_overview(ws, blocks) -> None:
 
 def _market_pairs(info: dict, fs, *, facts=None) -> list[tuple[str, object]]:
     shown: list[tuple[str, object]] = []
-    for label, value, _is_pct in company_market_rows(info):
+    for label, value, _is_pct in company_market_rows(info, show_missing=bool(facts and is_foreign(facts))):
         if label == "当前股价（元）":
             continue
         if label == "总市值（亿元）":

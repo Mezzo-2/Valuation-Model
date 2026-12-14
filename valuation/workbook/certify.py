@@ -3,9 +3,12 @@ from __future__ import annotations
 import math
 import re
 from pathlib import Path
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile
 
 from openpyxl import load_workbook
 from openpyxl.utils.cell import coordinate_from_string
+from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.worksheet.worksheet import Worksheet
 
 from valuation.historical_financials.subjects import fs_label
@@ -35,6 +38,10 @@ _DANGER_FORMULA = re.compile(r"#DIV/0!|#REF!|/\s*0\b", re.I)
 _PNL_CALC_LABELS = ("毛利", "息税前利润", "归母净利润", "EPS")
 
 
+class WorkbookArtifactError(ValueError):
+    """The workbook file cannot be read or lacks required sheets."""
+
+
 def formula_ref_rows(ws: Worksheet, formula: str) -> list[tuple[int, str]]:
     """把公式里的 A1 引用还原成 (行号, A 列标签)。"""
     refs: list[tuple[int, str]] = []
@@ -51,7 +58,10 @@ def formula_row_labels(ws: Worksheet, formula: str) -> list[str]:
 
 def certify_workbook(run_dir: Path, workbook_path: Path) -> dict:
     spec = load_spec(run_dir)
-    wb = load_workbook(workbook_path, data_only=False)
+    try:
+        wb = load_workbook(workbook_path, data_only=False)
+    except (FileNotFoundError, BadZipFile, InvalidFileException, KeyError, ParseError, ValueError) as exc:
+        raise WorkbookArtifactError(f"无法读取工作簿 {workbook_path.name}：{exc}") from exc
     register_labels(wb, spec["facts"])
     calc_fails: list[str] = []
     format_fails: list[str] = []
@@ -61,9 +71,9 @@ def certify_workbook(run_dir: Path, workbook_path: Path) -> dict:
     if titles != expected_order:
         format_fails.append(f"tab 顺序 {titles} != {expected_order}")
 
-    for name in expected_order:
-        if name not in wb.sheetnames:
-            format_fails.append(f"缺 sheet {name}")
+    missing = [name for name in expected_order if name not in wb.sheetnames]
+    if missing:
+        raise WorkbookArtifactError(f"工作簿缺少工作表：{'、'.join(missing)}")
 
     rev = wb["收入预测"]
     y1 = spec["facts"]["forecast_periods"][0]

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from valuation.research_dossier.snapshot import snapshot_from_spec
-from valuation.shared.io import dump_json, load_json, spec_dir
+from valuation.shared.io import active_segment_artifacts, dump_json, load_json, spec_dir
 from valuation.workbook.load_json import load_spec
 
 STALE_DAYS = 180
@@ -62,7 +62,9 @@ def build_attribution(spec: dict, run_dir: Path | None = None) -> dict[str, Any]
 
 def _load_briefs(run_dir: Path) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    for path in sorted(spec_dir(run_dir).glob("research_brief_*.json")):
+    for path in active_segment_artifacts(spec_dir(run_dir), "research_brief"):
+        if not path.is_file():
+            continue
         brief = load_json(path)
         segment = str(brief.get("segment") or path.stem.replace("research_brief_", ""))
         for item in brief.get("sellside") or brief.get("卖方假设") or []:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ _LAYER_TOL = 0.01
 
 
 def fetch_facts(run_dir: Path, *, ticker: str, company: str) -> dict[str, Any]:
+    from valuation.historical_financials.company_info import MARKET_QUOTE_FIELDS
     from valuation.shared.markets import market_of
     if market_of(ticker) != "A":
         from valuation.historical_financials.foreign import fetch_foreign
@@ -66,29 +68,12 @@ def fetch_facts(run_dir: Path, *, ticker: str, company: str) -> dict[str, Any]:
             },
             lambda: mcp.finance_search([query], report_dates, INDICATOR_QUERY, ["indicators"]),
         )
+        quote_fields = list(MARKET_QUOTE_FIELDS)
         price = _logged(
             calls,
             "pricePerformance",
-            {
-                "queries": [query],
-                "include": [
-                    "regular_market",
-                    "market_value",
-                    "valuation",
-                    "standardized_info",
-                    "period_change",
-                ],
-            },
-            lambda: mcp.price_performance(
-                [query],
-                include=[
-                    "regular_market",
-                    "market_value",
-                    "valuation",
-                    "standardized_info",
-                    "period_change",
-                ],
-            ),
+            {"queries": [query], "include": quote_fields},
+            lambda: mcp.price_performance([query], include=quote_fields),
         )
         try:
             details = _logged(
@@ -249,28 +234,30 @@ def parse_plain(value: Any) -> float | None:
 
 
 def parse_amount(value: Any) -> float | None:
+    amount = parse_amount_decimal(value)
+    return float(amount) if amount is not None else None
+
+
+def parse_amount_decimal(value: Any) -> Decimal | None:
     if value is None:
         return None
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
+        amount = Decimal(str(value))
+        return amount if amount.is_finite() else None
     text = str(value).strip().replace(",", "")
     if not text or text in {"无数据", "NaN", "nan", "--", "-"}:
         return None
     matched = _UNIT.match(text)
     if not matched:
         return None
-    number = float(matched.group(1))
+    number = Decimal(matched.group(1))
     unit = matched.group(2) or ""
     if unit == "万亿":
-        return number * 10000.0
-    if unit in {"亿", "亿元"}:
-        return number
+        return number.scaleb(4)
     if unit in {"万", "万元"}:
-        return number / 10000.0
+        return number.scaleb(-4)
     if unit == "元":
-        return number / 1e8
-    if unit == "%":
-        return number
+        return number.scaleb(-8)
     return number
 
 

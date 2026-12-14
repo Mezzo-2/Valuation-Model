@@ -223,6 +223,7 @@ class DcfWorkbookTests(unittest.TestCase):
 
     def test_eight_sheets_with_inline_wacc_and_unavailable_fallback(self):
         spec, inputs = case()
+        inputs['evidence']['bridge.debt'] = {'kind': 'fallback', 'rationale': '按历史年度借款余额估算'}
         spec['dcf_inputs'] = inputs
         spec['dcf'] = calculate_dcf(spec,inputs)
         with tempfile.TemporaryDirectory() as tmp, patch('valuation.workbook.build.load_spec',return_value=spec):
@@ -230,6 +231,7 @@ class DcfWorkbookTests(unittest.TestCase):
             self.assertEqual(wb.sheetnames,SHEET_ORDER[:-1]+['DCF估值',SHEET_ORDER[-1]])
             self.assertEqual(certify_dcf(wb,spec),[])
             d=wb['DCF估值']
+            self.assertIn('按历史年度借款余额估算', d[result_address(d, 'debt')].comment.text)
             self.assertNotIn('WACC',wb.sheetnames)
             self.assertIn('A1:K1',str(d.merged_cells))
             self.assertEqual(d['H2'].value,'WACC 构建')

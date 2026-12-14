@@ -1,4 +1,4 @@
-"""收入拆分 agent：确认券商口径后直接锁定名单，历史金额由后续回填。"""
+"""收入拆分 agent：结合历史覆盖提出名单，由回填确认最终口径。"""
 
 from __future__ import annotations
 
@@ -16,10 +16,10 @@ from valuation.segment_split.split_plan import (
     CALIBER_RULES,
     hit_traces,
     is_residual_name,
-    normalize_split_plan,
     require_split_plan,
 )
 from valuation.segment_split.schema import SchemaError
+from valuation.shared.repair import StructuredStep
 
 SearchFn = Callable[[str, bool, str], list[dict[str, Any]]]
 
@@ -51,7 +51,8 @@ class SplitPlan(BaseModel):
         description="停在年报口径，还是已用券商更细口径"
     )
     official_parents: list[str] = Field(default_factory=list, description="年报父口径")
-    segments: list[SegmentPick] = Field(default_factory=list, description="确认后的拆分行")
+    segments: list[SegmentPick] = Field(default_factory=list, description="交给历史回填的候选行")
+    closed_parents: list[str] = Field(default_factory=list, description="已选具名子项完整覆盖的父项，差额分给组内子项")
 
 
 # 保留别名以兼容旧导入
@@ -83,6 +84,8 @@ class SplitAgentDeps:
     hits: list[dict[str, Any]] = field(default_factory=list)
     queries: list[dict[str, Any]] = field(default_factory=list)
     search_seq: int = 0
+    parent_history_gaps: dict[str, list[str]] = field(default_factory=dict)
+    run_dir: Path | None = None
 
     @property
     def stage_queries(self) -> list[dict[str, Any]]:
@@ -149,7 +152,7 @@ def execute_search(deps: SplitAgentDeps, query: str, allow_image: bool = False) 
 
 
 def _official_lines(deps: SplitAgentDeps) -> tuple[str, str, str]:
-    official = "、".join(deps.official_names) or "（无官方产品名）"
+    official = json.dumps(deps.official_names, ensure_ascii=False)
     rows = "；".join(
         f"{row.get('period')} {row.get('name')} {row.get('revenue_yi')}"
         for row in deps.official_rows
@@ -168,6 +171,8 @@ def _caliber_search_instructions(ctx: RunContext[SplitAgentDeps]) -> str:
         f"还可检索 {deps.searches_left} 次。\n"
         f"第一次检索公司主营业务或分产品收入拆分表。例如：{example}。"
         "看过 hits 后，若拆分表还不完整，用研报已经写出的细分业务名补搜。"
+        f"缺少同口径父项的年份：{json.dumps(deps.parent_history_gaps, ensure_ascii=False)}。"
+        "涉及这些父项时优先找年报的比较表或披露了相关历史子项收入的资料。"
     )
 
 
@@ -175,9 +180,11 @@ def _caliber_instructions(ctx: RunContext[SplitAgentDeps]) -> str:
     deps = ctx.deps
     official, rows, _example = _official_lines(deps)
     return (
-        f"你是{deps.label}的口径确认。这一拍只锁名单。\n"
+        f"你是{deps.label}的口径确认。这一拍给出待历史回填验证的名单。\n"
         f"年报父口径只用来回归：{official}。往年改名不是并列分部。{rows or ''}\n"
         f"{CALIBER_RULES}"
+        f"缺少同口径父项的年份：{json.dumps(deps.parent_history_gaps, ensure_ascii=False)}。"
+        "提供有历史收入依据的候选口径，回填阶段可以依据原始披露调整。"
     )
 
 
@@ -194,78 +201,6 @@ caliber_draft_agent = Agent(
     retries=0,
     instructions=_caliber_instructions,
 )
-
-
-def _assign_parents(rows: list, official: list[str]) -> None:
-    parent_set = set(official)
-    for item in rows:
-        if item.parent:
-            continue
-        if is_residual_name(item.name, parent="", official_parents=official):
-            continue
-        if item.name in parent_set:
-            item.parent = item.name
-        elif len(official) == 1:
-            item.parent = official[0]
-
-
-def _row_is_residual(item, official: list[str]) -> bool:
-    return is_residual_name(item.name, parent=item.parent or "", official_parents=official)
-
-
-def _has_company_residual(rows, official: list[str]) -> bool:
-    for item in rows:
-        if item.parent:
-            continue
-        if is_residual_name(item.name, parent="", official_parents=official):
-            return True
-    return False
-
-
-def _apply_caliber_names(output: SplitPlan) -> SplitPlan:
-    canon = normalize_split_plan(output.model_dump())
-    output.caliber = canon["caliber"]
-    output.official_parents = list(canon["official_parents"])
-    output.segments = [
-        SegmentPick(
-            name=item["name"],
-            parent=item["parent"],
-            source_terms=list(item.get("source_terms") or []),
-        )
-        for item in canon["segments"]
-    ]
-    return output
-
-
-def _fill_caliber(deps: SplitAgentDeps, output: SplitPlan) -> SplitPlan:
-    output.official_parents = list(deps.official_names)
-    parents = list(output.official_parents)
-    _assign_parents(output.segments, parents)
-    by_parent: dict[str, list[SegmentPick]] = {}
-    for item in output.segments:
-        by_parent.setdefault(item.parent or item.name, []).append(item)
-
-    filled = list(output.segments)
-    drilled = set()
-    for parent in parents:
-        items = by_parent.get(parent) or []
-        children = [item for item in items if item.name != parent and not _row_is_residual(item, parents)]
-        if not children:
-            if not any(item.name == parent for item in items):
-                filled.append(SegmentPick(name=parent, parent=parent))
-            continue
-        drilled.add(parent)
-
-    kept: list[SegmentPick] = []
-    for item in filled:
-        if item.name == item.parent and item.parent in drilled:
-            continue
-        kept.append(item)
-    if not _has_company_residual(kept, parents):
-        kept.append(SegmentPick(name="其他", parent=""))
-    output.segments = kept
-    output.caliber = "drilled" if drilled else "official"
-    return _apply_caliber_names(output)
 
 
 def _invented_names(deps: SplitAgentDeps, rows: list[SegmentPick]) -> list[str]:
@@ -400,7 +335,7 @@ def _log(deps: SplitAgentDeps, text: str) -> None:
 
 
 def run_revenue_split(deps: SplitAgentDeps, *, model=None) -> SplitPlan:
-    """检索并确认一次业务名单，直接写入拆分计划，不再按取数情况删行。"""
+    """检索并给出候选名单，实际历史覆盖由回填验证。"""
     from valuation.shared.env import build_chat_model
 
     chat = model or build_chat_model()
@@ -415,7 +350,7 @@ def run_revenue_split(deps: SplitAgentDeps, *, model=None) -> SplitPlan:
     if not any(item.get("intent") == "caliber" for item in deps.queries):
         raise RuntimeError("拆分 loop 没有检索")
     deps.draft = compile_caliber(deps, model=chat)
-    _log(deps, "[loop] 已锁定口径：" + "、".join(item.name for item in deps.draft.segments))
+    _log(deps, "[loop] 拆分计划：" + "、".join(item.name for item in deps.draft.segments))
     return compile_split_plan(deps)
 
 
@@ -432,7 +367,7 @@ def compile_caliber(deps: SplitAgentDeps, *, model=None) -> CaliberDraft:
         _log(deps, f"[loop] 写口径 第{attempt}次新会话")
         result = caliber_draft_agent.run_sync(user_msg, deps=deps, model=chat)
         _log_messages(deps, result.all_messages())
-        draft = _fill_caliber(deps, result.output)
+        draft = result.output.model_copy(update={"official_parents": list(deps.official_names)})
         last_errors = _caliber_errors(deps, draft)
         if not last_errors:
             return draft
@@ -453,14 +388,19 @@ def compile_split_plan(deps: SplitAgentDeps) -> SplitPlan:
 
 
 def _run_search_turn(deps: SplitAgentDeps, model) -> SearchTurn:
+    def validate(turn):
+        if turn.stop and not deps.stage_queries:
+            raise SchemaError(["还没有检索，不能停"])
+        if not turn.stop and (errors := query_errors(turn.query, deps)):
+            raise SchemaError(errors)
+
+    step = StructuredStep(SearchTurn, "segment_split", "search_turn", deps, model, validate, _log_messages)
     hint = ""
     last_errors: list[str] = []
     for attempt in range(1, 4):
         user_msg = _search_turn_user(deps, hint)
         _log(deps, f"[loop] 写问句  {deps.stage} 第{len(deps.stage_queries) + 1}拍 尝试{attempt}")
-        result = caliber_search_agent.run_sync(user_msg, deps=deps, model=model)
-        _log_messages(deps, result.all_messages())
-        turn = result.output
+        turn = step.run(caliber_search_agent, user_msg + "\n仅返回 SearchTurn：停搜时 stop=true、query 为空；继续时 stop=false、query 为一句问句。理由只填 why。")
         if turn.stop:
             if deps.stage_queries:
                 return turn
@@ -473,7 +413,7 @@ def _run_search_turn(deps: SplitAgentDeps, model) -> SearchTurn:
             _log(deps, "[loop] " + hint)
             continue
         return turn
-    raise RuntimeError("写检索问句失败：" + "；".join(last_errors))
+    return step.repair_business(last_errors, turn)
 
 
 def _search_turn_user(deps: SplitAgentDeps, hint: str) -> str:
@@ -485,6 +425,8 @@ def _search_turn_user(deps: SplitAgentDeps, hint: str) -> str:
         f"hits={hits}\n"
     )
     text += "先写一条问券商怎么拆主营收入的中文问句。" if not deps.stage_queries else "要补搜就写下一句；够了就把 stop 设为 true。"
+    if deps.parent_history_gaps:
+        text += f"\n优先核对这些年报比较口径：{json.dumps(deps.parent_history_gaps, ensure_ascii=False)}"
     if hint:
         text += "\n" + hint
     return text
@@ -494,8 +436,8 @@ def _caliber_user(deps: SplitAgentDeps, hint: str) -> str:
     hits = json.dumps(_compact_hits(deps.hits, limit=18), ensure_ascii=False)
     _official, rows, _example = _official_lines(deps)
     text = (
-        "检索已完成。照搬切片里的券商拆法，同意的合并，再挂回年报父口径。这一拍只锁名单。\n"
-        f"最新年报父口径（回归用）：{'、'.join(deps.official_names) or '无'}\n"
+        "检索已完成。参考切片里的券商拆法，相近的合并，再挂回年报父口径。请给出待历史回填验证的名单。\n"
+        f"最新年报父口径 JSON 数组（每个字符串为一个完整名称）：{json.dumps(deps.official_names, ensure_ascii=False)}\n"
         f"近三年年报主营构成明细：{rows or '无'}\n"
         f"hits={hits}\n"
     )

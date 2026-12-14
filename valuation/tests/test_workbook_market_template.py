@@ -11,6 +11,7 @@ from valuation.tests.test_foreign_financials import integration_spec
 from valuation.workbook.build import build_workbook, SHEET_ORDER
 from valuation.workbook.anchors import cell_ref, find_col_by_header, find_row_by_label
 from valuation.shared.markets import register_labels
+from valuation.workbook.styles import BODY_ROW_HEIGHT, HEADER_ROW_HEIGHT
 
 
 class CommonMarketTemplateTests(unittest.TestCase):
@@ -52,15 +53,47 @@ class CommonMarketTemplateTests(unittest.TestCase):
                 self.assertTrue(any('手动输入' in str(c.value) for row in summary for c in row))
                 self.assertFalse(any('· EPS' in str(ws['A1'].value) for ws in wb))
 
-    def test_long_rationale_stays_inside_notes_column(self):
+    def test_cost_assumptions_use_shared_row_heights(self):
+        for market in ('HK', 'US'):
+            with self.subTest(market=market), tempfile.TemporaryDirectory() as directory:
+                wb, spec = self.build(market, directory)
+                ws = wb['运营成本预测']
+                stop = find_row_by_label(ws, '成本毛利区')
+                self.assertEqual(ws['H3'].value, spec['cost']['rationale'])
+                self.assertEqual(ws['H3'].alignment.vertical, 'center')
+                self.assertFalse(any(m.min_col == 8 and m.min_row == 3 for m in ws.merged_cells.ranges))
+                self.assertEqual(ws.row_dimensions[2].height, HEADER_ROW_HEIGHT)
+                self.assertTrue(all(ws.row_dimensions[r].height == BODY_ROW_HEIGHT for r in range(3, stop)))
+
+    def test_long_forecast_rationale_stays_in_assumption_row(self):
+        spec = integration_spec('HK')
+        paragraphs = [f'【{heading}】' + '预测说明内容。' * 50
+                      for heading in ('方法', '历史', '依据', '卖方', '结果')]
+        forecast = next(iter(spec['forecasts'].values()))
+        forecast['final_rationale'] = '\n\n'.join(paragraphs)
         with tempfile.TemporaryDirectory() as directory:
-            wb,spec=self.build('HK',directory)
-            ws=wb['运营成本预测']
-            self.assertEqual(ws['H3'].value,spec['cost']['rationale'])
-            self.assertTrue(ws['H3'].alignment.wrap_text)
-            self.assertEqual(ws['H3'].alignment.vertical,'top')
-            self.assertTrue(any(m.min_col==8 and m.max_col==8 and m.min_row==3 for m in ws.merged_cells.ranges))
-            self.assertEqual(ws.max_column,8)
+            with patch('valuation.workbook.build.load_spec', return_value=spec):
+                ws = load_workbook(build_workbook(Path(directory)))['收入预测']
+            cell = ws['I4']
+            self.assertEqual(ws['A4'].value, '收入增速')
+            self.assertEqual(cell.value, ' '.join(paragraphs))
+            self.assertFalse(cell.alignment.wrap_text)
+            self.assertIsNone(cell.hyperlink)
+            self.assertEqual(ws.row_dimensions[4].height, BODY_ROW_HEIGHT)
+            self.assertNotIn('分部预测说明', [row[0].value for row in ws])
+
+    def test_summary_distinguishes_missing_return_from_zero(self):
+        spec = integration_spec('US')
+        spec['company_info'] = {'market': {'as_of': '2026-11-23', 'chg_1d': 0}}
+        with tempfile.TemporaryDirectory() as directory:
+            with patch('valuation.workbook.build.load_spec', return_value=spec):
+                ws = load_workbook(build_workbook(Path(directory)))['总结']
+            fields = {ws.cell(r, c).value: ws.cell(r, v)
+                      for r in range(1, ws.max_row + 1) for c, v in ((7, 8), (9, 11))}
+            self.assertEqual(fields['数据日期'].value, '2026-11-23')
+            self.assertEqual(fields['1日涨跌幅'].value, 0)
+            self.assertIn('%', fields['1日涨跌幅'].number_format)
+            self.assertEqual(fields['近1周涨跌幅'].value, '-')
 
     def test_empty_consensus_and_zero_base_growth_are_explicitly_missing(self):
         from valuation.workbook.build import consensus_median_formula

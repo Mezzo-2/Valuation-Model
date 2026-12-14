@@ -30,7 +30,7 @@ METHOD_ORDER = (
     "收入增速法",
 )
 METHOD_ALIASES = {"收入增速兜底": "收入增速法"}
-QUALITY = frozenset({"直接披露", "有据可查", "行业推算", "推算", "倒推", "兜底"})
+QUALITY = frozenset({"直接披露", "有据可查", "行业推算", "推算", "倒推", "兜底", "前置零"})
 FILL_METHODS = frozenset({"官方抄录", "卖方抄录", "残差倒推", "结构推算"})
 SPLIT_CALIBERS = frozenset({"official", "sellside", "spec_mix"})
 EXPLAIN_KEYS = ("拆分逻辑", "结构变化", "其他业务说明", "来源文件")
@@ -158,8 +158,8 @@ def validate_split(payload: dict, facts: dict, *, require_method: bool = False) 
     if payload.get("fill_method") not in FILL_METHODS:
         errors.append(f"fill_method 非法: {payload.get('fill_method')}（这是历史填数方法，不是预测方法）")
     segs = payload.get("final_segments") or []
-    if len(segs) < 2:
-        errors.append("final_segments 至少两个分部")
+    if not segs:
+        errors.append("final_segments 至少一个分部")
     source_ids = {str(item.get("source_id") or "") for item in payload.get("sources") or [] if isinstance(item, dict)}
     names = [str(seg.get("name") or "").strip() for seg in segs]
     if names and len(names) != len(set(names)):
@@ -340,6 +340,7 @@ def _fill_canonical_seg(seg: dict, hist: list[str], facts: dict) -> dict:
         "预测方法": canonical_method(raw_method) if raw_method else "",
         "historical_revenue": revenue,
         "data_quality": quality,
+        **({"historical_basis": dict(seg["historical_basis"])} if isinstance(seg.get("historical_basis"), dict) else {}),
         "source_refs": list(seg.get("source_refs") or []),
         "revenue_share_latest": seg.get("revenue_share_latest", share),
         "note": seg.get("note") or "",

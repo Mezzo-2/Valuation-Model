@@ -45,7 +45,7 @@ class SplitConfirmationTests(unittest.TestCase):
         ]
         hit = {"title": "Revenue mix", "snippet": "Revenue: " + "; ".join(names)}
         query = "腾讯控股近三年券商怎么拆主营收入？"
-        # Both exhausting the search budget and stopping early must lock the same list.
+        # Both exhausting the search budget and stopping early must preserve the same proposal.
         for budget in (1, 3):
             with self.subTest(search_budget=budget):
                 search = Mock(return_value=[hit])
@@ -67,7 +67,7 @@ class SplitConfirmationTests(unittest.TestCase):
 
                 plan = run_revenue_split(deps, model=FunctionModel(respond))
 
-                self.assertEqual([row.name for row in plan.segments], [*names, "其他"])
+                self.assertEqual([row.name for row in plan.segments], names)
                 self.assertEqual(plan.model_dump(), deps.draft.model_dump())
                 self.assertEqual(len(model_calls), len(responses))
                 self.assertEqual([item["intent"] for item in deps.queries], ["caliber"])

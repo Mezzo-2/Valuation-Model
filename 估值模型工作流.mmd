@@ -1,0 +1,50 @@
+flowchart LR
+    subgraph Main["单股估值主线"]
+        direction TB
+        Start(["输入股票代码与公司名称"]) --> Finance
+        Finance["构建历史财务与行情快照"] --> Split["主营业务拆分<br/>拆分搜索 Agent → 拆分起草 Agent"]
+        Split -->|候选分部| Fill["历史分部回填与对账<br/>必要时调用历史检索和回填 Agent"]
+        Fill -->|最终分部名单与历史收入| Queue
+
+        subgraph Loop["逐分部循环"]
+            direction TB
+            Queue{"还有待预测的分部？"}
+            Queue -->|取下一个分部| Search["搜索 Agent · brief_agent<br/>多轮检索并整理当前分部资料"]
+            Search -->|当前分部研究简报| Forecast["预测 Agent · forecast_agent<br/>选择方法并预测未来三年收入"]
+            Forecast -->|保存当前分部预测卡| Queue
+        end
+
+        Queue -->|分部预测卡齐备| Gather["校验并汇总分部收入预测"]
+        Gather --> Cost["成本预测 Agent<br/>生成毛利率和费用率等假设"]
+        Cost --> Nominate["同业提名 Agent"]
+        Nominate -->|程序拉取候选同业数据| PE["同业估值 Agent<br/>筛选核心同业并给出模型 PE"]
+        PE --> DCF["DCF Agent 与估值计算<br/>FCFF、WACC 和敏感性"]
+        DCF --> Dossier["研究底稿 Agent<br/>根据模型快照撰写正文"]
+        Dossier -->|正文通过校验| Cover["封面提取 Agent<br/>从底稿提取封面要点"]
+        Cover --> Build["编译带公式的 Excel"]
+        Build --> Certify{"公式与勾稽验表"}
+        Certify -.->|工作簿异常，自动重编一次| Build
+        Certify -->|计算校验通过| Deliver(["交付 Excel、研究底稿和验表报告"])
+    end
+
+    subgraph Recovery["共用修复与断点续跑"]
+        direction TB
+        Intake["两类问题可交给修复 Agent<br/>① Agent 产物不合规<br/>② 缺历史分部口径且已有发行人披露"]
+        Intake -->|符合修复条件| Repair["共用修复 Agent 提交候选<br/>程序校验后决定是否采用"]
+        Repair -->|校验通过| Rejoin["① 产物修好，继续原步骤<br/>② 更新拆分计划，重跑历史回填"]
+        Repair -->|证据不足或修复失败| Stop
+        Intake -->|其他无法自动处理的错误| Stop["保存失败断点<br/>补证或排障后用 --resume 续跑"]
+    end
+
+    Main -.->|阶段失败| Recovery
+    Recovery -.->|回到原流程或从断点续跑| Main
+
+    classDef agent fill:#e9f1ff,stroke:#5777a5,color:#152d50;
+    classDef decision fill:#fff3d9,stroke:#9b6c20,color:#533500;
+    classDef recovery fill:#fff0ee,stroke:#a9645d,color:#5b2722;
+    classDef output fill:#e7f7ed,stroke:#568267,color:#19422a;
+    class Split,Search,Forecast,Cost,Nominate,PE,DCF,Dossier,Cover agent;
+    class Queue,Certify decision;
+    class Repair,Stop recovery;
+    class Deliver,Rejoin output;
+    style Recovery fill:#fff8f6,stroke:#bf908a

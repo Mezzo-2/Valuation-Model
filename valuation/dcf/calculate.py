@@ -220,6 +220,8 @@ def calculate_dcf(spec, inputs):
         result["warnings"].append("稳态FCFF非正，请复核稳态盈利及再投资假设。")
     if result["terminal_share"] is not None and result["terminal_share"] > .8:
         result["warnings"].append("终值占经营价值超过80%，结果对稳态假设较敏感。")
+    if any(evidence_for(inputs, f'bridge.{key}').get('kind') in {'fallback', 'estimate'} for key in BRIDGE_KEYS):
+        result['warnings'].append('价值桥接含估算值，逐项依据见DCF估值页单元格批注和输入文件。')
     result['warnings'].extend(inputs.get('open_gaps') or [])
     # 未来现金流包含研究假设；来源和逐项理由选填，不把缺说明当缺数值。
     result["status"] = "estimated"

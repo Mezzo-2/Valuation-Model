@@ -1,4 +1,4 @@
-"""研究分析师：一次生成底稿与 Excel 摘要。没有搜索工具。"""
+"""研究分析师：生成并校验底稿，再提取 Excel 摘要。没有搜索工具。"""
 
 from __future__ import annotations
 
@@ -20,7 +20,9 @@ from valuation.research_dossier.schema import (
 from valuation.segment_split.split_agent import _log, _log_messages
 from valuation.shared.env import build_chat_model
 from valuation.shared.houses import strip_inline_cites
-from valuation.shared.io import load_json, spec_dir
+from valuation.shared.io import dump_json, load_json, logs_dir, spec_dir
+from valuation.shared.repair import StructuredStep, fingerprint
+from valuation.segment_split.schema import SchemaError
 
 REWRITE = (
     ("model_pe_reason", "模型给定PE的依据"),
@@ -39,8 +41,7 @@ class CoverPoint(BaseModel):
     text: str = Field(description="一句带锁定数字的完整论据，必须能在对应底稿章节找到")
 
 
-class DossierDraft(BaseModel):
-    markdown: str = Field(description="完整 Markdown 底稿，含八个中文章节，文末只有一次免责声明")
+class SummaryDraft(BaseModel):
     thesis: list[CoverPoint] = Field(description="Excel 投资逻辑，取自底稿的投资逻辑或估值与评级")
     outlook: list[CoverPoint] = Field(description="Excel 未来展望，取自底稿的业务展望或盈利预测")
     risks: list[CoverPoint] = Field(description="Excel 主要风险，取自底稿的主要风险")
@@ -64,7 +65,10 @@ class AnalystDeps:
 
 
 def _dossier_instructions(ctx: RunContext[AnalystDeps]) -> str:
-    deps = ctx.deps
+    return _body_instructions(ctx.deps)
+
+
+def _body_instructions(deps: AnalystDeps) -> str:
     display = deps.snapshot["display"]
     gaps = display.get("material_gaps") or []
     missing_consensus = [
@@ -107,7 +111,7 @@ def _dossier_instructions(ctx: RunContext[AnalystDeps]) -> str:
         dcf_line = ("\n估值与评级章必须增加### DCF交叉验证，用一至两段引用锁定的DCF价格、WACC、g、终值占比并解释与PE的差异，重点简述Capex判断及主要来源；其他参数不逐项写判断依据，不罗列所有未决事项。重大限制合并简短说明。采用中文财务术语，不出现JSON字段名或接口内部状态名。"
                     "不得平均两种价格或替换PE主目标价。关键输入未确认时写具体原因，不补造价格。\n"
                     + narrative(deps.snapshot["dcf"]))
-    return f"""你是{deps.label}的公司研究分析师。根据注入的模型结果和已有研究材料，写一篇能复核关键判断的底稿，并在同一次输出中填写 thesis、outlook、risks。
+    return f"""你是{deps.label}的公司研究分析师。根据注入的模型结果和已有研究材料，写一篇能复核关键判断的底稿。只提交完整 Markdown 正文。
 
 数字已经锁死。营收、EPS、毛利率、费用率、目标PE、目标价、较现价空间、评级必须用注入的 display 数字。
 评级必须是「{display['rating']}」，目标价 {display['target_price']} {price_unit}，预测首年 EPS {display['eps_y1']} {eps_unit}，目标PE {display['target_pe']} 倍。
@@ -123,62 +127,96 @@ def _dossier_instructions(ctx: RunContext[AnalystDeps]) -> str:
 1. 投资要点：先写评级、目标价、相对现价空间，再三句为什么是这个判断，数字放进三年模型营收/EPS vs 一致预期的小表。可用 ### 评级与判断。
 2. 研究口径与最新经营验证：按注入的 YYYY-MM-DD 原样写资料截止日，并写明预测基期、业务和单位口径；使用已有的最新季度/半年实际，算清全年预测对剩余期间的要求。若没有可比的最新实际，写明具体缺失，不推造。区分公司披露、机构预测和本模型假设。
 3. 投资逻辑：必须有 ### 主线、### 分歧归因、### 与市场的分歧、### 目标价口径。主线、分歧和目标价口径用编号分点：每条先写不超过16字的短标题，再写一句带锁定数字的论据。短标题是机制或结构（谁赚钱、哪块放量、和一致预期差在哪、估值口径），一条一个完整判断。分歧归因先写资料时效和口径，再写收入或利润差在哪个分部或利润率；{fcst_years} 的数字写进句子里。{gap_line}
-4. 业务展望：按分部设小标题。先 ### 收入结构。核心分部是 {core}，每个核心分部一个 ### 标题，说明量价、订单、产能或其他适用驱动怎样传到收入；尾部分部 {tail} 合成一个 ###。把没有验证的驱动说成假设。
-5. 盈利预测：先放一张历史+预测简表，再用 ### 拐点与斜率 按机制写：毛利率、费用率、利润是否快于收入、相对一致预期。区分计算关系与尚未建立桥接的解释。
-6. 估值与评级：### 同业选取、### 目标价与评级。同业为什么这几家（业务优先），模型给定PE主要参考哪些样本、本公司的合理定位及高低倍数样本的使用局限，沿用注入的判断、计算模式和来源。目标价是当前合理价格（首年 EPS × 目标 PE），并对照现价隐含 EPS。数字必须等于注入结果。若同业倍数明显分散，说明其原因或尚未确认之处，不能把留在池中等同于必须等权定价。
+4. 业务展望：先写 ### 收入结构，交代年报分部、必要的子项归类和实际采用的历史调整。核心分部是 {core}，每个核心分部一个 ### 标题，说明主要经营变化怎样影响量、价、订单或其他驱动，再交代据此采用的假设和预测结果。尾部分部 {tail} 合成一个 ###，重点解释会影响集团预测的变化。卖方观点在解释、支持或挑战假设时引用。
+5. 盈利预测：先放一张历史+预测简表，再用 ### 利润变化的原因 串起各预测年的利润走势和相对一致预期的主要差异。用具体的利润率、费用或收入变化解释结果。把尚待兑现的经营判断写成假设。
+6. 估值与评级：保留 ### 同业选取、### 目标价与评级。先交代当前合理价格如何由首年 EPS、目标 PE 及适用的换算得到，并对照现价隐含 EPS。再解释实际用于定价的样本，以及本公司哪项经营、盈利或风险差异支持取这个倍数。数字、计算和来源沿用注入结果。资料局限放到研究口径或风险相关章节。
 {dcf_line}
 7. 反证与跟踪：必须有 ### 替代解释 和 ### 跟踪指标。至少讨论一项最可能推翻主线的相反解释或材料，说明若成立先修改哪个销量、价格、毛利率或估值假设，再影响哪年 EPS 或目标价；给出下一次可观察指标、时间窗口和触发调整的条件。不要只是重复风险名称。
 8. 主要风险：分点写能打穿上述逻辑的判断。每条「短标题。触发情景和对盈利或目标价的方向」。八章写完即止。
 
-小标题写主题，例如主线、云计算、拐点与斜率。买入/观察是结论，理由写业务和盈利。
-
-thesis、outlook、risks 是 Excel 总结页文字：条数按材料重要性确定，每条 {{title, text}}；title 不超过16字，text 为简短的完整句，带关键锁定数字。投资逻辑优先覆盖利润驱动、与一致预期的实质差异和估值依据；未来展望优先覆盖近期兑现条件与中期利润路径；风险写具体触发条件及影响方向。不要在总结点里写“数据缺口”。
+小标题写具体主题，例如云计算、利润变化的原因。买入/观察是结论，理由写业务和盈利。
 
 文末单独引用块，且全文只出现一次：
 > {DISCLAIMER}
 """
 
 
-dossier_agent = Agent(
-    output_type=DossierDraft,
+class DossierBody(BaseModel):
+    markdown: str
+
+
+dossier_agent = Agent(output_type=str, deps_type=AnalystDeps, instructions=_dossier_instructions)
+summary_agent = Agent(
+    output_type=SummaryDraft,
     deps_type=AnalystDeps,
-    retries=0,
-    instructions=_dossier_instructions,
+    instructions=(
+        "从已校验底稿提取 Excel 封面，提交 thesis、outlook、risks。"
+        "每条含 title 和 text，标题不超过16字，正文是一句带相关锁定数字的论据。"
+        "投资逻辑取自投资逻辑或估值与评级，未来展望取自业务展望或盈利预测，风险取自主要风险。"
+        "沿用已校验底稿的判断、数字和触发条件。"
+    ),
 )
+
 
 def compile_dossier(deps: AnalystDeps, *, model=None) -> tuple[str, dict]:
     chat = model or build_chat_model()
+    markdown = _compile_body(deps, chat)
+
+    def validate(draft):
+        notes = require_summary_notes(draft.model_dump())
+        if errors := validate_dossier(markdown, deps.snapshot, notes):
+            raise SchemaError(errors)
+        return notes
+
+    step = StructuredStep(SummaryDraft, "research_dossier", "summary_notes", deps, chat, validate, _log_messages)
     hint = ""
-    last_errors: list[str] = []
     for attempt in range(1, 4):
-        _log(deps, f"[analyst] 写底稿与总结 第{attempt}次")
-        result = dossier_agent.run_sync(_dossier_user(deps, hint), deps=deps, model=chat)
-        _log_messages(deps, result.all_messages())
-        markdown = _prepare_markdown(result.output.markdown, deps.snapshot)
+        _log(deps, f"[analyst] 提取封面 第{attempt}次")
+        draft = step.run(summary_agent, f"已校验底稿：\n{markdown}\n{hint}")
         try:
-            notes = require_summary_notes(
-                {
-                    "thesis": [point.model_dump() for point in result.output.thesis],
-                    "outlook": [point.model_dump() for point in result.output.outlook],
-                    "risks": [point.model_dump() for point in result.output.risks],
-                    "sources": [],
-                }
-            )
-        except ValueError as exc:
-            last_errors = [str(exc)]
-            _log(deps, "[analyst] 总结不合法：" + "；".join(last_errors))
-            prev_json = json.dumps(result.output.model_dump(), ensure_ascii=False)
-            hint = f"上次草稿：{prev_json}\n底稿与总结须一次输出，且总结要有投资逻辑、展望、风险。不合法：{'；'.join(last_errors)}"
-            continue
-        last_errors = validate_dossier(markdown, deps.snapshot, notes)
-        if last_errors:
-            _log(deps, "[analyst] 底稿或总结不合法：" + "；".join(last_errors))
-            prev_json = json.dumps(result.output.model_dump(), ensure_ascii=False)
-            hint = f"上次草稿：{prev_json}\n请直接在上述草稿基础上修正以下问题，保持其余合规内容不变：{'；'.join(last_errors)}"
-            continue
-        _persist_draft(deps, markdown)
-        return markdown, notes
-    raise SystemExit("研究底稿未通过校验:\n  " + "\n  ".join(last_errors or ["写底稿失败"]))
+            return markdown, validate(draft)
+        except (ValueError, SchemaError) as exc:
+            last_errors = exc.errors if isinstance(exc, SchemaError) else [str(exc)]
+            hint = "根据以下校验反馈修改封面：" + "；".join(last_errors)
+    return markdown, validate(step.repair_business(last_errors, draft))
+
+
+def _compile_body(deps, model):
+    def validate(draft):
+        markdown = _prepare_markdown(draft.markdown, deps.snapshot)
+        if errors := validate_dossier(markdown, deps.snapshot):
+            raise SchemaError(errors)
+        return markdown
+
+    cache = logs_dir(deps.run_dir) / "dossier_body.json" if deps.run_dir else None
+    version = fingerprint([_body_instructions(deps), deps.pack_text]) if cache else None
+    if cache and cache.is_file():
+        try:
+            saved = load_json(cache)
+            if saved["version"] == version:
+                return validate(DossierBody(markdown=saved["markdown"]))
+        except (ValueError, TypeError, KeyError, SchemaError):
+            pass
+
+    step = StructuredStep(DossierBody, "research_dossier", "dossier_body", deps, model, validate, _log_messages)
+    hint = ""
+    for attempt in range(1, 4):
+        _log(deps, f"[analyst] 写底稿 第{attempt}次")
+        value = step.run(dossier_agent, _dossier_user(deps, hint))
+        draft = DossierBody(markdown=value) if isinstance(value, str) else value
+        try:
+            markdown = validate(draft)
+            break
+        except SchemaError as exc:
+            last_errors = exc.errors
+            hint = "根据校验反馈修正正文：" + "；".join(last_errors) + "\n上次正文：\n" + draft.markdown
+    else:
+        markdown = validate(step.repair_business(last_errors, draft))
+
+    if cache:
+        dump_json(cache, {"version": version, "markdown": markdown})
+    _persist_draft(deps, markdown)
+    return markdown
 
 
 def format_pack(snapshot: dict, spec: dict, run_dir: Path | None = None) -> str:

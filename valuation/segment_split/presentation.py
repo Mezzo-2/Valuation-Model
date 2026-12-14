@@ -14,6 +14,7 @@ _QUALITY_LABEL = {
     "推算": "推算",
     "倒推": "倒推",
     "兜底": "估算",
+    "前置零": "首次列示前置零",
 }
 
 
@@ -37,22 +38,14 @@ def split_logic(canonical: dict) -> str:
         return text + "。"
     parents = list(canonical.get("official_parents") or [])
     segs = list(canonical.get("final_segments") or [])
-    classify = next(
-        (str(src.get("summary") or "") for src in canonical.get("sources") or []
-         if isinstance(src, dict) and src.get("source_tool") == "get_main_business_segments"),
-        "主营构成",
-    )
-    lines = [f"以年报{classify}口径为对账基准。"]
-    direct_names: list[str] = []
+    lines = ["【拆分依据】沿用年报披露的分部。"]
+    groups = []
     for parent in parents:
-        members = [seg for seg in segs if seg.get("parent") == parent]
-        names = [str(seg.get("name") or "") for seg in members]
-        if names == [parent]:
-            direct_names.append(parent)
-        elif names:
-            lines.append(f"{parent}细分为{'、'.join(names)}，各子项与保留的余量合计对回年报父项。")
-    if direct_names:
-        lines.insert(1, f"{'、'.join(direct_names)}沿用年报披露名称和金额。")
+        children = [seg["name"] for seg in segs if seg.get("parent") == parent and seg["name"] != parent]
+        if children:
+            groups.append(f"{'、'.join(children)}归入{parent}。")
+    if groups:
+        lines.append("【口径归类】" + "\n".join(groups))
     if any(not seg.get("parent") and is_residual_name(str(seg.get("name") or ""), official_parents=parents) for seg in segs):
         lines.append("已列分部未覆盖的公司营业收入计入其他。")
     return "\n".join(lines)

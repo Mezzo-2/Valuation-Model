@@ -17,6 +17,13 @@ FIELDS = ["营业收入", "营业总收入", "经营活动现金流量净额", "
           "应付账款", "应付票据", "合同负债", "应付账款及应计", "所得税费用", "所得税", "利润总额", "税前利润",
           "长期股权投资", "投资性房地产", "其他权益工具", "应付债券:优先股"]
 
+BRIDGE_SEARCH_TERMS = {
+    'cash': '現金及現金等價物 Cash and cash equivalents',
+    'restricted_cash': '受限制現金 受限資金 Restricted cash',
+    'debt': '借款 流動負債 非流動負債 可轉換債券 Borrowings',
+    'minority': '非控股權益 少數股東權益 Non-controlling interests',
+}
+
 
 def canonical_code(value):
     code = str(value).lower().replace('.sz', '').replace('.sh', '')
@@ -122,6 +129,58 @@ def historical_cashflow(facts, records):
                     row[key+'_ratio'] = row[key] / revenue
         if row: result[p] = row
     return result
+
+
+def bridge_disclosures(facts, records, missing, mcp, log_dir):
+    """按已披露报告期查余额附注，避免关键词命中过时公告。"""
+    from valuation.dcf.calculate import valuation_date
+    from valuation.segment_split.collect import _biz_date, _items
+
+    terms = [BRIDGE_SEARCH_TERMS[key] for key in missing if key in BRIDGE_SEARCH_TERMS]
+    if not terms:
+        return []
+    cutoff = valuation_date(facts).isoformat()
+    labels = []
+    eligible = [r for r in records if r.get('availability') == 'available'
+                and r.get('report_date') and r.get('publish_date')
+                and r['report_date'] <= cutoff and r['publish_date'][:10] <= cutoff]
+    for row in sorted(eligible, key=lambda r: r['report_date'], reverse=True):
+        period = str(row.get('period') or '')
+        if re.fullmatch(r'\d{4}(A|Q[1-4]|S1)', period):
+            label = period[:4] + {'Q2': 'S1', 'Q4': 'A'}.get(period[4:], period[4:])
+            if label not in labels:
+                labels.append(label)
+    if not labels:
+        labels = [None, facts['hist_periods'][-1]]
+
+    code = canonical_code(facts.get('full_code') or facts['ticker'])
+    docs = []
+    for index, label in enumerate(labels[:2], 1):
+        args = {'fullCode': code, 'query': ' '.join(terms), 'topK': 4}
+        if label:
+            args['labelList'] = label
+        dump_json(log_dir / f'bridge_{index}_request.json', {'tool': 'searchAnnouncementReport', 'arguments': args})
+        try:
+            raw = mcp.call('searchAnnouncementReport', args)
+        except Exception as exc:
+            dump_json(log_dir / f'bridge_{index}_error.json', {'type': type(exc).__name__})
+            continue
+        dump_json(log_dir / f'bridge_{index}_response.json', raw)
+        for hit in _items(raw):
+            if not isinstance(hit, dict):
+                continue
+            published = _biz_date(hit.get('businessTime') or hit.get('publishDate'))[:10]
+            try:
+                published = date.fromisoformat(published).isoformat()
+            except ValueError:
+                continue
+            if published > cutoff:
+                continue
+            text = hit.get('chunkText') or hit.get('viewpoint') or ''
+            if text:
+                docs.append({'title': hit.get('title'), 'url': hit.get('url'), 'date': published,
+                             'requested_period': label, 'locations': hit.get('locations'), 'text': text[:6500]})
+    return docs
 
 
 def collect(facts, mcp, log_dir):

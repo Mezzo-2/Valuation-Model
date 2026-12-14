@@ -27,7 +27,8 @@ from valuation.segment_split.collect import _mcp_typed_search
 from valuation.segment_split.schema import SchemaError
 from valuation.segment_split.split_agent import _log, _log_messages
 from valuation.shared.env import build_chat_model
-from valuation.shared.io import dump_json, load_json, logs_dir, spec_dir
+from valuation.shared.repair import StructuredStep
+from valuation.shared.io import active_segment_artifacts, dump_json, load_json, logs_dir, spec_dir
 
 PEEK = 400
 ContentType = Literal["domestic_report", "foreign_report", "minutes", "comment"]
@@ -75,6 +76,7 @@ class NominateDeps:
     queries: list[dict[str, Any]] = field(default_factory=list)
     search_seq: int = 0
     screen_seq: int = 0
+    run_dir: Path | None = None
 
     @property
     def searches_left(self) -> int:
@@ -109,6 +111,7 @@ class ClassifyDeps:
     read_seq: int = 0
     max_searches: int = 4
     max_reads: int = 4
+    run_dir: Path | None = None
 
     @property
     def searches_left(self) -> int:
@@ -207,7 +210,9 @@ def _classify_instructions(ctx: RunContext[ClassifyDeps]) -> str:
         "异常倍数可能与低基数、亏损恢复、一次性损益或增长预期有关；原因须核实，未核实时只能表述为可能性。历史和预测、季度累计和全年不能混比。\n"
         f"可按需检索 {deps.searches_left} 次、展开 {deps.reads_left} 次。重点补查主要参照和重大疑点，已有材料够用即可停止。\n"
         "补查材料中的关键数字或异常成因须用read_valuation_research展开核实，model_pe_sources只填实际已读且影响判断的ref。\n"
-        "model_pe_reason用一至两句简要说明主要参照及给定倍数的原因，详细取舍放rationale；来源不足写缺口，不编造。\n"
+        "model_pe_reason 以【估值依据】开头，写本次采用的基础PE和主要定价参照。"
+        "用一至两句交代本公司哪项具体经营或盈利差异使倍数高于、低于或接近参照。"
+        "详细样本取舍、取数过程和资料缺口放rationale。\n"
         "只判断一个基础PE，情景系数由原模板计算。不能为了贴近现价或得到买入评级倒推PE。"
     )
 
@@ -269,6 +274,7 @@ def run_live_peers(run_dir: Path) -> tuple[dict, dict]:
             briefs_text=_load_briefs(run_dir),
             search=_mcp_typed_search(mcp, calls, log_root),
             screen=_screen_fn(mcp, calls, log_root),
+            run_dir=run_dir,
         )
         nominated = _run_nominate(deps, chat)
         dump_json(log_root / "peer_nominate_raw.json", nominated.model_dump())
@@ -281,7 +287,7 @@ def run_live_peers(run_dir: Path) -> tuple[dict, dict]:
         )
         usable = [item for item in filled if item.get("pe_y1") is not None]
         if len(usable) < 4:
-            more = _run_nominate_more(facts, filled, chat)
+            more = _run_nominate_more(facts, filled, chat, run_dir=run_dir)
             dump_json(log_root / "peer_nominate_more.json", more.model_dump())
             filled = _merge_filled(
                 filled,
@@ -313,7 +319,7 @@ def run_live_peers(run_dir: Path) -> tuple[dict, dict]:
         valuation_deps = ClassifyDeps(
             company=deps.company, ticker=deps.ticker, filled=filled,
             y1=str(facts["forecast_periods"][0]), operating=operating,
-            briefs_text=deps.briefs_text, search=deps.search,
+            briefs_text=deps.briefs_text, search=deps.search, run_dir=run_dir,
             seed_hits=[{**hit, "ref": f"nominate:{i}"} for i, hit in enumerate(deps.hits, 1)],
         )
         try:
@@ -328,7 +334,7 @@ def run_live_peers(run_dir: Path) -> tuple[dict, dict]:
     return cons, card
 
 
-def _run_nominate_more(facts: dict, filled: list[dict[str, Any]], chat) -> NominateDraft:
+def _run_nominate_more(facts: dict, filled: list[dict[str, Any]], chat, *, run_dir: Path | None = None) -> NominateDraft:
     deps = NominateDeps(
         company=str(facts.get("company") or ""),
         ticker=str(facts.get("ticker") or ""),
@@ -338,6 +344,7 @@ def _run_nominate_more(facts: dict, filled: list[dict[str, Any]], chat) -> Nomin
         screen=lambda concept: [],
         max_searches=0,
         max_screens=0,
+        run_dir=run_dir,
     )
     have = "、".join(
         f"{item.get('name')} pe_y1={item.get('pe_y1')}" for item in filled
@@ -352,9 +359,7 @@ def _run_nominate_more(facts: dict, filled: list[dict[str, Any]], chat) -> Nomin
         + preference
     )
     _log(deps, f"[peer] 补提名 {market} 同业")
-    result = nominate_agent.run_sync(prompt, deps=deps, model=chat)
-    _log_messages(deps, result.all_messages())
-    return result.output
+    return _nominate_output(deps, chat, prompt, "nominate_more")
 
 
 def _merge_filled(base: list[dict[str, Any]], extra: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -371,9 +376,21 @@ def _merge_filled(base: list[dict[str, Any]], extra: list[dict[str, Any]]) -> li
 
 def _run_nominate(deps: NominateDeps, chat) -> NominateDraft:
     _log(deps, "[peer] 提名候选")
-    result = nominate_agent.run_sync(_nominate_user(deps), deps=deps, model=chat)
-    _log_messages(deps, result.all_messages())
-    return result.output
+    return _nominate_output(deps, chat, _nominate_user(deps), "nominate")
+
+
+def _nominate_output(deps: NominateDeps, chat, prompt: str, target: str) -> NominateDraft:
+    def validate(draft):
+        if not draft.candidates or any(not item.ticker.strip() or not item.name.strip() for item in draft.candidates):
+            raise SchemaError(["提名须提供非空的证券代码与公司名称"])
+
+    step = StructuredStep(NominateDraft, "peer_valuation", target, deps, chat, validate, _log_messages)
+    draft = step.run(nominate_agent, prompt + "\n最终只提交 candidates，每条填证券代码、公司名和简短可比理由。")
+    try:
+        validate(draft)
+    except SchemaError as exc:
+        return step.repair_business(exc.errors, draft)
+    return draft
 
 
 def _run_classify(facts: dict, filled: list[dict[str, Any]], chat, *, deps: ClassifyDeps | None = None) -> dict:
@@ -386,42 +403,48 @@ def _run_classify(facts: dict, filled: list[dict[str, Any]], chat, *, deps: Clas
     )
     hint = ""
     last_errors: list[str] = []
+    step = StructuredStep(ClassifyDraft, "peer_valuation", "classify", deps, chat,
+                          lambda draft: _classify_card(deps, draft, facts, filled), _log_messages)
     for attempt in range(1, 4):
         _log(deps, f"[peer] 分类 第{attempt}次")
-        result = classify_agent.run_sync(_classify_user(deps, hint), deps=deps, model=chat)
-        _log_messages(deps, result.all_messages())
-        draft = result.output
-        payload = {
-            "ts": datetime.now().isoformat(timespec="seconds"),
-            "core": [item.model_dump() for item in draft.core],
-            "schema_version": 2,
-            "model_pe": draft.model_pe,
-            "model_pe_reason": draft.model_pe_reason,
-            "pe_adjust": 1.0,
-            "rationale": draft.rationale,
-            "open_gaps": draft.open_gaps,
-        }
+        draft = step.run(classify_agent, _classify_user(deps, hint)
+                         + "\n最终只提交 ClassifyDraft；核心池写 core，详细解释放在 rationale。")
         try:
-            read_refs = {item["ref"] for item in deps.reads}
-            missing = set(draft.model_pe_sources) - read_refs
-            if missing:
-                raise SchemaError(["估值来源必须实际展开读取：" + "、".join(sorted(missing))])
-            selected = set(draft.model_pe_sources)
-            payload["model_pe_sources"] = [
-                {key: hit.get(key) for key in ("ref", "title", "institution", "date", "doc_id", "chunk_id")}
-                for hit in deps.seed_hits + deps.hits if hit.get("ref") in selected
-            ]
-            card = require_comps(payload, facts, filled, require_model_pe=True)
-            for gap in _coverage_gaps(filled, card.get("core") or []):
-                if gap not in card["open_gaps"]:
-                    card["open_gaps"].append(gap)
-            return card
+            return _classify_card(deps, draft, facts, filled)
         except SchemaError as exc:
             last_errors = list(exc.errors)
             _log(deps, "[peer] 不合法：" + "；".join(last_errors))
             prev_json = json.dumps(draft.model_dump(), ensure_ascii=False)
             hint = f"上次草稿：{prev_json}\n不合法：{'；'.join(last_errors)}"
-    raise SchemaError(last_errors or ["同业分类失败"])
+    draft = step.repair_business(last_errors or ["同业分类失败"], draft)
+    return _classify_card(deps, draft, facts, filled)
+
+
+def _classify_card(deps, draft, facts, filled):
+    payload = {
+        "ts": datetime.now().isoformat(timespec="seconds"),
+        "core": [item.model_dump() for item in draft.core],
+        "schema_version": 2,
+        "model_pe": draft.model_pe,
+        "model_pe_reason": draft.model_pe_reason,
+        "pe_adjust": 1.0,
+        "rationale": draft.rationale,
+        "open_gaps": draft.open_gaps,
+    }
+    read_refs = {item["ref"] for item in deps.reads}
+    missing = set(draft.model_pe_sources) - read_refs
+    if missing:
+        raise SchemaError(["估值来源必须实际展开读取：" + "、".join(sorted(missing))])
+    selected = set(draft.model_pe_sources)
+    payload["model_pe_sources"] = [
+        {key: hit.get(key) for key in ("ref", "title", "institution", "date", "doc_id", "chunk_id")}
+        for hit in deps.seed_hits + deps.hits if hit.get("ref") in selected
+    ]
+    card = require_comps(payload, facts, filled, require_model_pe=True)
+    for gap in _coverage_gaps(filled, card.get("core") or []):
+        if gap not in card["open_gaps"]:
+            card["open_gaps"].append(gap)
+    return card
 
 
 def _nominate_user(deps: NominateDeps) -> str:
@@ -589,7 +612,9 @@ def _bad_concept(concept: str) -> bool:
 def _load_briefs(run_dir: Path) -> str:
     root = spec_dir(run_dir)
     blocks = []
-    for path in sorted(root.glob("research_brief_*.json")):
+    for path in active_segment_artifacts(root, "research_brief"):
+        if not path.is_file():
+            continue
         brief = load_json(path)
         name = str(brief.get("segment") or path.stem.replace("research_brief_", ""))
         blocks.append(f"—— {name} ——\n{format_brief_for_forecast(brief)}")

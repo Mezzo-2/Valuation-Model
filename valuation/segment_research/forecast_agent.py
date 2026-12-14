@@ -17,7 +17,8 @@ from valuation.segment_split.schema import FALLBACK_METHOD, METHOD_ORDER, canoni
 from valuation.segment_split.split_agent import _log, _log_messages
 from valuation.segment_split.split_plan import is_residual_name
 from valuation.shared.env import build_chat_model
-from valuation.shared.io import dump_json, load_json, safe_segment_filename, spec_dir
+from valuation.shared.io import dump_json, exclusive_file_lock, load_json, logs_dir, safe_segment_filename, segment_artifact, spec_dir
+from valuation.shared.repair import StructuredStep, fingerprint
 
 
 class ForecastDraft(BaseModel):
@@ -27,7 +28,7 @@ class ForecastDraft(BaseModel):
     )
     why_method: str = Field(
         default="",
-        description="为何这个方法最能解释本分部；若使用回推或指数，说明其分析性质",
+        description="说明所选方法怎样把分部的经营驱动转成收入。使用回推值或指数时，注明其分析性质。",
     )
     historical_data: dict[str, dict[str, float]] = Field(
         default_factory=dict,
@@ -37,9 +38,12 @@ class ForecastDraft(BaseModel):
         description="外层是方法字段，内层是年份。收入增速法如 {\"收入增速\": {\"2026E\": 0.18}}，用小数"
     )
     final_rationale: str = Field(
-        description="分析师对历史、近期变化、卖方分歧和三年预测路径的独立判断，写清主要取舍"
+        description="分主题写给读者的预测理由。每段只写对本次假设有解释力的业务事实、判断或结果。"
     )
-    open_gaps: list[str] = Field(default_factory=list)
+    open_gaps: list[str] = Field(
+        default_factory=list,
+        description="只写影响预测的资料缺口，以及它影响哪年、哪个假设。",
+    )
     sources: list[dict[str, str]] = Field(
         default_factory=list,
         description="只列影响判断的来源；每条用 source_title、house、as_of、horizon、summary 键，不要把机构名当键",
@@ -57,6 +61,7 @@ class ForecastDeps:
     facts: dict
     method: str = ""
     verbose: bool = True
+    run_dir: Path | None = None
 
     @property
     def label(self) -> str:
@@ -71,14 +76,13 @@ def _analyst_guidance() -> str:
     return (
         "先读 brief 的关键发现、降权材料和缺口，想清楚本分部历史变化由什么推动，"
         "哪些新事件可能延续、加速或逆转它。不要把材料逐条改写成预测。"
-        "可以形成与卖方不同的判断，也不要机械取平均；说明你更相信哪些较新、同口径的材料，"
-        "哪些观点因时效或范围不同只能作参考。"
-        "给出三年的经营路径：首年的基数和变化、后两年为何加速或放缓，量、价、结构或需求如何传导到所选方法的数字。"
+        "可以形成与卖方不同的判断，也不要机械取平均。优先参考较新、同口径的材料。"
+        "推算三年的经营路径，包括首年的基数和变化、后两年为何加速或放缓，"
+        "以及量、价、结构或需求如何传导到所选方法的数字。"
         "如果已有首年季度或半年实际，用全年预测反推剩余期间需要达到的收入与增速，"
-        "检视这是否符合项目节奏与基数变化，并解释关键的加速或回落。"
-        "若隐含的剩余期间趋势明显偏离已实现趋势，需要能指出足以支撑转折的具体变化；"
+        "检视这是否符合项目节奏与基数变化。"
+        "若隐含的剩余期间趋势明显偏离已实现趋势，需要能指出足以支撑转折的具体变化。"
         "仅仅缺少订单数据不能证明收入会大幅下滑，行业高增长也不能证明公司收入会大幅上行。"
-        "用自然的分析师文字解释主要取舍和关键不确定性，不必为每个参数写证据编号或固定三段模板。"
         "尚未证实的订单或合作可作为判断的一部分，但要区分已实现、较有把握和仍待兑现。"
     )
 
@@ -169,6 +173,7 @@ def run_live_forecast(run_dir: Path, segment: str, brief: dict) -> dict:
         brief=brief,
         notes_seg=notes_seg,
         facts=facts,
+        run_dir=run_dir,
     )
     draft = compile_forecast(deps)
     payload = _forecast_payload(deps, draft)
@@ -176,14 +181,47 @@ def run_live_forecast(run_dir: Path, segment: str, brief: dict) -> dict:
         card = require_forecast(payload, facts, notes_seg=notes_seg)
     except SchemaError as exc:
         raise SystemExit("分部预测未通过规范表:\n  " + "\n  ".join(exc.errors)) from exc
+    card["input_fingerprint"] = _forecast_input_version(facts, notes_seg, brief)
+    card["why_method"] = str(draft.why_method or "")
     dump_json(spec_dir(run_dir) / f"forecast_notes_{safe_segment_filename(segment)}.json", card)
-    write_method_to_notes(
-        run_dir,
-        segment,
-        str(card.get("method") or ""),
-        str(draft.why_method or ""),
-    )
+    write_method_to_notes(run_dir, segment, card["method"], card["why_method"])
     return card
+
+
+def _forecast_input_version(facts: dict, notes_seg: dict, brief: dict) -> str:
+    return fingerprint({
+        "facts": {key: facts.get(key) for key in ("ticker", "hist_periods", "forecast_periods", "unit")},
+        "segment": {key: notes_seg.get(key) for key in ("name", "parent", "historical_revenue", "data_quality")},
+        "brief": brief,
+    })
+
+
+def reuse_forecast(run_dir: Path, segment: str, facts: dict, notes_seg: dict, brief: dict) -> bool:
+    path = segment_artifact(spec_dir(run_dir), "forecast_notes", segment)
+    try:
+        raw = load_json(path)
+        if not isinstance(raw, dict) or raw.get("segment") != segment:
+            return False
+        card = require_forecast(raw, facts, notes_seg=notes_seg)
+    except (FileNotFoundError, ValueError, TypeError, AttributeError, SchemaError):
+        return False
+    historical = raw.get("historical_data")
+    if not isinstance(historical, dict) or historical.get("分部收入") != card["historical_data"]["分部收入"]:
+        return False
+    if "input_fingerprint" not in raw:
+        return (bool(brief.get("ts")) and str(raw.get("ts") or "") >= str(brief["ts"])
+                and raw.get("historical_periods") == card["historical_periods"]
+                and raw.get("forecast_periods") == card["forecast_periods"]
+                and raw.get("revenue_unit") == (facts.get("unit") or "亿元")
+                and notes_seg.get("预测方法") == card["method"])
+    if raw["input_fingerprint"] != _forecast_input_version(facts, notes_seg, brief):
+        return False
+    reason = raw.get("why_method")
+    if not isinstance(reason, str):
+        return False
+    if notes_seg.get("预测方法") != card["method"] or (notes_seg.get("why_method") or "") != reason:
+        write_method_to_notes(run_dir, segment, card["method"], reason)
+    return True
 
 
 def _forced_method(notes_seg: dict, segment: str) -> str:
@@ -195,26 +233,31 @@ def _forced_method(notes_seg: dict, segment: str) -> str:
 
 def write_method_to_notes(run_dir: Path, segment: str, method: str, why_method: str = "") -> None:
     path = spec_dir(run_dir) / "segment_split_notes.json"
-    notes = load_json(path)
-    for seg in notes.get("final_segments") or []:
-        if str(seg.get("name") or "").strip() != segment:
-            continue
-        seg["预测方法"] = method
-        if why_method:
-            seg["why_method"] = why_method
-        break
-    dump_json(path, notes)
+    with exclusive_file_lock(logs_dir(run_dir) / ".forecast_writeback.lock"):
+        notes = load_json(path)
+        for seg in notes.get("final_segments") or []:
+            if str(seg.get("name") or "").strip() != segment:
+                continue
+            seg["预测方法"] = method
+            if why_method:
+                seg["why_method"] = why_method
+            else:
+                seg.pop("why_method", None)
+            dump_json(path, notes)
+            return
+    raise SchemaError([f"无法写回预测方法：找不到分部 {segment}"])
 
 
 def compile_forecast(deps: ForecastDeps, *, model=None) -> ForecastDraft:
     chat = model or build_chat_model()
     hint = ""
+    step = StructuredStep(ForecastDraft, "segment_research", "forecast", deps, chat,
+                          lambda draft: require_forecast(_forecast_payload(deps, draft), deps.facts,
+                                                         notes_seg=deps.notes_seg), _log_messages)
     last_errors: list[str] = []
     for attempt in range(1, 4):
         _log(deps, f"[forecast] 写预测 第{attempt}次")
-        result = forecast_agent.run_sync(_forecast_user(deps, hint), deps=deps, model=chat)
-        _log_messages(deps, result.all_messages())
-        draft = result.output
+        draft = step.run(forecast_agent, _forecast_user(deps, hint))
         if deps.method:
             draft.method = deps.method
         last_errors = _forecast_try_errors(deps, draft)
@@ -222,7 +265,7 @@ def compile_forecast(deps: ForecastDeps, *, model=None) -> ForecastDraft:
             return draft
         _log(deps, "[forecast] 不合法：" + "；".join(last_errors))
         hint = _retry_hint(deps, draft, last_errors)
-    raise SchemaError(last_errors or ["写预测失败"])
+    return step.repair_business(last_errors or ["写预测失败"], draft)
 
 
 def _forecast_payload(deps: ForecastDeps, draft: ForecastDraft) -> dict:
@@ -261,11 +304,29 @@ def _forecast_user(deps: ForecastDeps, hint: str) -> str:
             f"{_field_map()}"
         )
     text = (
-        "检索已结束。先判断材料的权重和经营机制，再写预测数字与 final_rationale。\n"
+        "检索已结束。只提交 ForecastDraft 结构。逐年数字写进 final_forecast，增速写成小数，例如 18% 写 0.18。\n"
+        "final_rationale 是给读者看的预测说明。每个适用标题另起一行，标题后用一到两句话写关键事实或判断。\n"
+        "【方法选择】用一句话说明本次如何测算，以及哪个业务变量进入计算。\n"
+        "【历史路径】写决定预测起点的业务变化或最近实际。采用估算值作为起点时，标明该值是估算。\n"
+        "【预测依据】从具体经营事实出发，讲清它怎样影响量、价或其他驱动，再交代据此采用的假设。"
+        "直接披露的事实和预测假设用不同句子表述。两组数据同时变化不足以认定因果。"
+        "涉及内部交易时，结合本期分部边界说明交易发生在哪两个分部之间。\n"
+        "【卖方看法】有实质影响时，选最能解释假设的一条经营判断，写它的依据及模型怎样使用。"
+        "仅有预测数字的材料用于核对结果，报告和数字详见 sources。\n"
+        "【预测结果】用一句自然语言给出各年收入或调整金额，并按所选方法核对与字段值一致。"
+        "收入增速法按前一年金额乘以（1＋增速）。例如抵消额从负100变为负110，字段填0.10，正文写抵消额扩大10%。\n"
+        "正文用具体的业务和动作表达。来源放在 sources，待核实事项放在 open_gaps。\n"
+        "说明、缺口和来源摘要里的词语直接写，需要引用时用「」。"
+        "英文双引号仅用于 JSON 语法；原文必须保留的英文双引号按 JSON 规则转义。\n"
         f"{method_line}\n"
         f"历史年：{hist}  预测年：{fcst}\n"
         f"已锁定分部收入：{json.dumps(rev, ensure_ascii=False)}\n"
+        f"历史收入取数方式：{json.dumps(deps.notes_seg.get('data_quality') or {}, ensure_ascii=False)}\n"
         f"{format_brief_for_forecast(deps.brief)}\n"
+        "写 final_rationale 时，每段围绕一个判断。历史只写用来解释预测的变化。"
+        "正文省略材料局限、检索过程、取数对账、逐家排除记录和完整的历史或券商数字序列。"
+        "计算关系用中文句子说清，避免公式和等号。"
+        "核对预期增长率和‘提速、放缓、持平’的说法一致。"
     )
     if hint:
         text += hint
@@ -299,8 +360,14 @@ def _retry_hint(deps: ForecastDeps, draft: ForecastDraft, errors: list[str]) -> 
 
 
 def run_live_research(run_dir: Path, segment: str, *, reuse_search: bool = False) -> dict:
-    from valuation.segment_research.brief_agent import run_live_brief
+    from valuation.segment_research.brief_agent import _load_segment, load_cached_brief, run_live_brief
 
-    brief = run_live_brief(run_dir, segment, reuse_search=reuse_search)
+    brief = None
+    if reuse_search:
+        facts, notes_seg = _load_segment(run_dir, segment)
+        notes = load_json(spec_dir(run_dir) / "segment_split_notes.json")
+        brief = load_cached_brief(run_dir, segment, facts, notes_seg, notes)
+    if brief is None:
+        brief = run_live_brief(run_dir, segment, reuse_search=reuse_search)
     card = run_live_forecast(run_dir, segment, brief)
     return card

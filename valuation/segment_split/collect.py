@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta
+from decimal import Decimal
+from itertools import combinations
 from pathlib import Path
 from typing import Any
 
 from valuation.segment_split.split_agent import SplitAgentDeps, run_revenue_split
-from valuation.segment_split.split_plan import RESIDUAL_NAMES, require_split_plan
+from valuation.segment_split.split_plan import (
+    RESIDUAL_NAMES, missing_parent_years, money_sum, read_annual_parent_mapping, require_split_plan,
+)
 from valuation.shared.io import OUTPUT_DIR, dump_json, load_json, logs_dir, spec_dir
 from valuation.comein.comein import ComeinClient
 from valuation.shared.cli import run_dir_arg
@@ -58,18 +62,24 @@ def run_live_split(run_dir: Path) -> dict[str, Any]:
     log_root = logs_dir(run_dir) / "mcp"
     calls: list[dict[str, Any]] = []
     as_of = datetime.now().isoformat(timespec="seconds")
+    mapping_path = spec_dir(run_dir) / "annual_parent_mapping.json"
+    mappings = read_annual_parent_mapping(mapping_path, ticker) if mapping_path.is_file() else []
 
     with ComeinClient() as mcp:
         official, official_names = _fetch_official(
             mcp, calls, log_root, full_code or f"{market}{code}", years
         )
+        history_rows = list(official.get("rows") or [])
+        history_gaps = missing_parent_years(history_rows, hist, official_names)
         deps = SplitAgentDeps(
             company=company,
             ticker=ticker,
             forecast_years=[period[:4] for period in fcst],
             official_names=official_names,
-            official_rows=list(official.get("rows") or []),
+            official_rows=history_rows,
+            parent_history_gaps=history_gaps,
             search=_mcp_search(mcp, calls, log_root),
+            run_dir=run_dir,
         )
         plan = run_revenue_split(deps)
         dump_json(log_root / "split_plan_raw.json", plan.model_dump())
@@ -83,6 +93,8 @@ def run_live_split(run_dir: Path) -> dict[str, Any]:
         "ts": as_of,
         **plan.model_dump(),
     }
+    if mappings:
+        payload["annual_parent_mapping"] = mappings
     canonical = require_split_plan(
         payload, hits=all_hits, official_rows=list(official.get("rows") or [])
     )
@@ -99,11 +111,12 @@ def run_live_split(run_dir: Path) -> dict[str, Any]:
             "营业收入": revenue,
         },
         "official_segments": official,
+        "parent_history_gaps": history_gaps,
         "split_plan": canonical,
         "vector_queries": queries,
         "vector_hits": vector_hits,
         "constraints": {
-            "goal": "确认券商口径后直接锁定名单，历史收入由后续阶段补搜回填，不按取数情况删行",
+            "goal": "结合年度父项覆盖提出拆分名单，历史回填阶段核对证据并确认最终预测口径",
             "numbers_out_of_scope": "不填历史金额、不填预测数字",
         },
     }
@@ -339,6 +352,11 @@ def _latest_year(official: dict[str, Any]) -> str:
 
 def _product_names(official: dict[str, Any], *, latest_only: bool = True) -> list[str]:
     latest = _latest_year(official) if latest_only else ""
+    rows = official.get("rows") or []
+    if latest:
+        current = [row for row in rows if str(row.get("period") or "")[:4] == latest]
+        if parents := _reconciled_parent_names(current):
+            return parents
     names: list[str] = []
     seen: set[str] = set()
     for row in official.get("rows") or []:
@@ -351,6 +369,33 @@ def _product_names(official: dict[str, Any], *, latest_only: bool = True) -> lis
         seen.add(name)
         names.append(name)
     return names
+
+
+def _reconciled_parent_names(rows: list[dict]) -> list[str]:
+    """Recover a single overlapping detail group from flat disclosure rows."""
+    totals = [row["revenue_yi"] for row in rows if row.get("is_total")]
+    detail = {row["name"]: row["revenue_yi"] for row in rows if not row.get("is_total")}
+    if len(totals) != 1 or len(detail) != len(rows) - 1 or not 3 <= len(detail) <= 16:
+        return []
+    if any(value <= 0 for value in detail.values()):
+        return []
+    total = money_sum(totals)
+    excess = money_sum(list(detail.values())) - total
+    if excess <= 0:
+        return []
+    # The omitted rows must add back to a retained parent, and the retained rows to the reported total.
+    tolerance = Decimal("0.0001")
+    for size in range(2, len(detail) - 1):
+        candidates = []
+        for subset in combinations(detail, size):
+            omitted = set(detail) - set(subset)
+            if (abs(money_sum([detail[name] for name in subset]) - total) <= tolerance
+                    and sum(abs(money_sum([detail[name]]) - excess) <= tolerance for name in subset) == 1
+                    and not omitted <= RESIDUAL_NAMES):
+                candidates.append(subset)
+        if candidates:
+            return list(candidates[0]) if len(candidates) == 1 else []
+    return []
 
 
 def _parse_official(payload: Any, classify: str) -> dict[str, Any]:

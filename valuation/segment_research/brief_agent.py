@@ -8,17 +8,20 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
-from pydantic import BaseModel, Field
-from pydantic_ai import Agent, RunContext
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from pydantic_ai import Agent, RunContext, capture_run_messages
+from pydantic_ai.exceptions import UnexpectedModelBehavior
 
 from valuation.comein.comein import ComeinClient
 from valuation.segment_split.collect import _mcp_typed_search
+from valuation.segment_split.schema import SchemaError
 from valuation.segment_split.split_agent import _log, _log_messages
 from valuation.segment_split.split_plan import is_residual_name
 from valuation.shared.env import build_chat_model
-from valuation.shared.io import dump_json, load_json, logs_dir, safe_segment_filename, spec_dir
+from valuation.shared.io import dump_json, load_json, logs_dir, safe_segment_filename, segment_artifact, spec_dir
+from valuation.shared.repair import RepairRequest, capture_draft, fingerprint, is_output_error, output_error_details, repair_artifact
 
 CONTENT_TYPES = (
     "domestic_report",
@@ -127,6 +130,7 @@ class BriefDeps:
     search_seq: int = 0
     read_seq: int = 0
     seen_hits: set[str] = field(default_factory=set)
+    notes_quality: dict[str, str] = field(default_factory=dict)
 
     @property
     def searches_left(self) -> int:
@@ -169,7 +173,8 @@ def _brief_instructions(ctx: RunContext[BriefDeps]) -> str:
         "每次查询聚焦一个问题，变化关键词、时间和资料类型；结果重复或不对口径时及时换问法。"
         "可以查盈利预测表里的分部出货和单价，也要留意最新季度/半年实际。\n"
         + budget_note +
-        f"已锁定历史分部收入（亿元，请写进已实现）：{rev}。\n"
+        f"历史分部收入（用于建模）：{rev}。各年取数方式：{json.dumps(deps.notes_quality, ensure_ascii=False)}。\n"
+        "只有确有同口径实际披露的数据可列为已实现事实。模型重估的历史收入用作分析背景，注明是推算值。\n"
         f"公司还有这些分部，写到它们时说清不是「{deps.segment}」：{others}。\n"
         "筛选时优先看是否真是本分部、指标和单位是否同口径、资料日期是否仍适用。"
         "行业总量、公司总量、其他分部和旧预测可以留下作背景，但不要冒充本分部的当前证据。"
@@ -187,7 +192,7 @@ def _brief_instructions(ctx: RunContext[BriefDeps]) -> str:
 brief_agent = Agent(
     output_type=ResearchBrief,
     deps_type=BriefDeps,
-    retries=0,
+    retries={"tools": 0, "output": 1},
     instructions=_brief_instructions,
 )
 
@@ -299,6 +304,7 @@ def run_live_brief(run_dir: Path, segment: str, *, reuse_search: bool = False) -
             hist_periods=hist,
             forecast_periods=list(facts.get("forecast_periods") or []),
             notes_revenue=notes_rev,
+            notes_quality=dict(notes_seg.get("data_quality") or {}),
             search=_mcp_typed_search(mcp, calls, log_root, start=start),
             as_of=str(facts.get("as_of") or "")[:10],
             sibling_names=_sibling_names(run_dir, segment),
@@ -309,22 +315,108 @@ def run_live_brief(run_dir: Path, segment: str, *, reuse_search: bool = False) -
         if reuse_search:
             _seed_previous_hits(deps, log_root, segment)
             _log(deps, f"[brief] 已读上次材料 {len(deps.seed_hits)} 条，仍可再搜")
-        draft = run_brief(deps, model=chat)
-        dump_json(hits_path, {"queries": deps.queries, "hits": deps.hits, "seed_hits": deps.seed_hits})
+        try:
+            draft = run_brief(deps, model=chat, run_dir=run_dir)
+        finally:
+            dump_json(hits_path, {"queries": deps.queries, "hits": deps.hits, "seed_hits": deps.seed_hits})
+            dump_json(logs_dir(run_dir) / f"search_log_research_{safe_seg}.json", calls or deps.queries)
     dump_json(log_root / f"research_brief_raw_{safe_seg}.json", draft.model_dump())
     brief = _brief_payload(deps, draft)
-    dump_json(logs_dir(run_dir) / f"search_log_research_{safe_seg}.json", calls or deps.queries)
+    brief["input_fingerprint"] = _brief_input_version(facts, notes_seg, deps.sibling_names)
     dump_json(logs_dir(run_dir) / "evidence" / f"research_brief_{safe_seg}.json", brief)
     dump_json(spec_dir(run_dir) / f"research_brief_{safe_seg}.json", brief)
     return brief
 
 
-def run_brief(deps: BriefDeps, *, model=None) -> ResearchBrief:
+def run_brief(deps: BriefDeps, *, model=None, run_dir: Path | None = None) -> ResearchBrief:
     chat = model or build_chat_model()
     _log(deps, f"[brief] 研究 {deps.segment}")
-    result = brief_agent.run_sync(_brief_user(deps), deps=deps, model=chat)
+    with capture_run_messages() as messages:
+        try:
+            result = brief_agent.run_sync(_brief_user(deps), deps=deps, model=chat)
+        except UnexpectedModelBehavior as exc:
+            if run_dir is None or not is_output_error(exc):
+                raise
+            draft, responses = capture_draft(messages)
+            return _repair_brief(run_dir, deps, chat, output_error_details(exc), draft, responses)
     _log_messages(deps, result.all_messages())
     return result.output
+
+
+def _repair_brief(run_dir: Path, deps: BriefDeps, model, errors: list[str], draft: dict | None, responses: list[dict]) -> ResearchBrief:
+    hits = deps.seed_hits + deps.hits
+    evidence = {hit["ref"]: hit for hit in _brief_hits_view(hits, deps.segment, deps.company, limit=36) if hit.get("ref")}
+    by_ref = {hit["ref"]: hit for hit in hits if hit.get("ref")}
+    for read in deps.reads:
+        ref = read["ref"]
+        hit = by_ref[ref]
+        doc = evidence.setdefault(ref, {"ref": ref, "title": hit.get("title"), "date": hit.get("date")})
+        doc.setdefault("read_windows", []).append(str(hit.get("snippet") or "")[read["window_start"]:read["window_end"]])
+    request = RepairRequest(
+        run_dir, "segment_research", "research_brief", deps.ticker, deps.company,
+        segment=deps.segment,
+        inputs={"hist_periods": deps.hist_periods, "forecast_periods": deps.forecast_periods,
+                "historical_revenue": deps.notes_revenue, "quality": deps.notes_quality,
+                "sibling_segments": deps.sibling_names, "as_of": deps.as_of, "is_residual": deps.is_residual},
+        rules=("仅修正结构化输出错误。原草稿中通过类型校验的列表完整保留，包括空列表。"
+               "有部分条目类型错误时，按原顺序保留同一列表内的有效条目。"
+               "excluded 中的对象须转换为字符串，保留已有排除理由。对象已有来源标识时保留该标识。"
+               "对象没有来源标识时，直接用原有理由写成字符串，无需补来源。"
+               "这种格式修复可以只依据原草稿；未使用检索材料时 evidence_refs 填空数组。"
+               + json.dumps(ResearchBrief.model_json_schema(), ensure_ascii=False)),
+        evidence=evidence,
+    )
+
+    def validate(candidate, decision):
+        required_lists = set(ResearchBrief.model_fields) - candidate.keys()
+        if required_lists:
+            raise SchemaError([f"研究笔记候选须包含字段：{', '.join(sorted(required_lists))}"])
+        brief = ResearchBrief.model_validate(candidate)
+        _check_brief_content_preserved(draft or {}, brief)
+        for key in ("facts", "sellside", "event_timeline"):
+            old_rows = (draft or {}).get(key)
+            old_rows = old_rows if isinstance(old_rows, list) else []
+            old_sources = [(row.get("source_ref") or "", row.get("source_title") or "")
+                           for row in old_rows if isinstance(row, dict)]
+            for row in getattr(brief, key):
+                ref, title = row.source_ref, row.source_title
+                if (ref, title) in old_sources:
+                    continue
+                if ref and ref in evidence and (not title or evidence[ref].get("title") == title):
+                    continue
+                if not ref and title and any(doc.get("title") == title for doc in evidence.values()):
+                    continue
+                raise SchemaError([f"研究笔记新增或改动的来源无法回查：{ref or title or key}"])
+        return brief
+
+    return repair_artifact(request, model=model, errors=errors, draft=draft, original_responses=responses, validate=validate)
+
+
+def _check_brief_content_preserved(draft: dict, brief: ResearchBrief) -> None:
+    for name, field in ResearchBrief.model_fields.items():
+        original = draft.get(name)
+        if not isinstance(original, list):
+            continue
+        item_type = TypeAdapter(get_args(field.annotation)[0])
+        valid = []
+        for row in original:
+            try:
+                valid.append(item_type.validate_python(row))
+            except ValidationError:
+                continue
+        repaired = getattr(brief, name)
+        if len(valid) == len(original):
+            if repaired != valid:
+                raise SchemaError([f"{name} 已通过类型校验，须保留原内容"])
+            continue
+        remaining = iter(repaired)
+        if any(not any(item == expected for item in remaining) for expected in valid):
+            raise SchemaError([f"{name} 中已有的有效条目须按原顺序保留"])
+        if name == "excluded":
+            for row in original:
+                reason = row.get("reason") if isinstance(row, dict) else None
+                if isinstance(reason, str) and reason.strip() and not any(reason.strip() in item for item in repaired):
+                    raise SchemaError(["excluded 的对象须转换为字符串并保留原排除理由"])
 
 
 def _brief_user(deps: BriefDeps) -> str:
@@ -334,7 +426,7 @@ def _brief_user(deps: BriefDeps) -> str:
     text = (
         f"研究「{deps.segment}」。先想清楚哪些材料最能支持下一步预测，再有针对性地搜索和筛选。\n"
         f"历史年：{hist}  预测年：{fcst}\n"
-        f"已锁定分部收入（亿元）：{rev}\n"
+        f"历史分部建模收入：{rev}\n"
         "用 search_research 检索，对关键命中可用 read_research_hit 展开。"
         "交付 facts / sellside / event_timeline，以及 key_findings / excluded / gaps。\n"
         "只整理材料，增速留给下一步。\n"
@@ -364,6 +456,39 @@ def _brief_payload(deps: BriefDeps, draft: ResearchBrief) -> dict[str, Any]:
         "vector_queries": deps.queries,
         "vector_reads": deps.reads,
     }
+
+
+def _brief_input_version(facts: dict, notes_seg: dict, siblings: list[str]) -> str:
+    return fingerprint({
+        "facts": {key: facts.get(key) for key in ("company", "ticker", "as_of", "hist_periods", "forecast_periods")},
+        "segment": {key: notes_seg.get(key) for key in ("name", "parent", "historical_revenue", "data_quality")},
+        "siblings": siblings,
+    })
+
+
+def load_cached_brief(run_dir: Path, segment: str, facts: dict, notes_seg: dict, notes: dict) -> dict | None:
+    path = segment_artifact(spec_dir(run_dir), "research_brief", segment)
+    try:
+        brief = load_json(path)
+        if not isinstance(brief, dict) or not ResearchBrief.model_fields.keys() <= brief.keys():
+            return None
+        ResearchBrief.model_validate(brief)
+    except (FileNotFoundError, ValueError):
+        return None
+    if brief.get("segment") != segment or brief.get("ticker") != str(facts.get("ticker") or ""):
+        return None
+    siblings = [item["name"] for item in notes.get("final_segments", []) if item.get("name") and item["name"] != segment]
+    expected = _brief_input_version(facts, notes_seg, siblings)
+    if "input_fingerprint" in brief:
+        return brief if brief["input_fingerprint"] == expected else None
+    # The legacy brief records locked revenues and dates but has no version of the notes.
+    source_dates = [str(facts.get("as_of") or ""), str(notes.get("ts") or "")]
+    if (all(source_dates) and str(brief.get("ts") or "") >= max(source_dates)
+            and brief.get("hist_periods") == facts.get("hist_periods")
+            and brief.get("forecast_periods") == facts.get("forecast_periods")
+            and brief.get("notes_revenue") == notes_seg.get("historical_revenue")):
+        return brief
+    return None
 
 
 def format_brief_for_forecast(brief: dict[str, Any]) -> str:
@@ -463,9 +588,14 @@ def _peek_brief(text: str, names: list[str]) -> str:
 
 
 def _seed_previous_hits(deps: BriefDeps, log_root: Path, segment: str) -> None:
-    packed = log_root / f"research_hits_{segment}.json"
+    packed = log_root / f"research_hits_{safe_segment_filename(segment)}.json"
     if packed.is_file():
-        data = load_json(packed)
+        try:
+            data = load_json(packed)
+        except ValueError:
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
         seeded = list(data.get("hits") or []) or list(data.get("seed_hits") or [])
         if seeded:
             deps.seed_hits = _number_seed_hits(seeded)

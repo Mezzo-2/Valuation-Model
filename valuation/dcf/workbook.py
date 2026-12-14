@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import date
 import math
+from openpyxl.comments import Comment
 from openpyxl.styles import Alignment
 from openpyxl.utils import get_column_letter as L
 from openpyxl.worksheet.views import Selection
@@ -230,6 +231,9 @@ def build_dcf_sheets(wb, spec):
     ws[addr('valuation_date')]=date.fromisoformat(i['valuation_date'])
     for key in ('cash','restricted_cash','operating_cash','non_operating_assets','debt','minority','other_claims'):
         cell=ws[addr(key)]; write_input(ws,cell.row,cell.column,bridge[key])
+        basis = evidence_for(i, f'bridge.{key}')
+        if basis.get('kind') in {'fallback', 'estimate'} and basis.get('rationale'):
+            cell.comment = Comment(f"估算依据\n{basis.get('source', '')} {basis.get('date', '')}\n{basis['rationale']}", 'DCF')
     starts, ends = period_dates(f,i)
     for col,p in enumerate(periods,first):
         c,prev=L(col),L(col-1); v=i['cashflow'][p]

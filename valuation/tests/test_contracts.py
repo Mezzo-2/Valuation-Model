@@ -6,15 +6,15 @@ from valuation.research_dossier.snapshot import _segment_roll
 from valuation.segment_research.methods import formula_errors, roll_segment
 from valuation.segment_research.schema import as_growth_rate, require_forecast, validate_forecast
 from valuation.segment_split.hist_agent import (
+    Calculation,
     HistCell,
     HistFill,
     HistFillDeps,
     HistSeg,
+    SubtotalCheck,
     _note_tag,
     hist_errors,
-    plan_slot_errors,
 )
-from valuation.segment_split.split_agent import CaliberDraft, CaliberRow, SplitAgentDeps, _fill_caliber
 from valuation.segment_split.schema import t_recon
 from valuation.segment_split.split_plan import (
     is_residual_name,
@@ -29,7 +29,7 @@ from valuation.workbook.tree import build_split_groups, top_level_revenue_labels
 
 
 class ResidualNameTests(unittest.TestCase):
-    def test_two_qita_become_unique_names(self):
+    def test_duplicate_names_are_reported_without_renaming(self):
         raw = {
             "caliber": "drilled",
             "official_parents": ["消费电子", "汽车电子", "通讯及数据中心"],
@@ -45,35 +45,11 @@ class ResidualNameTests(unittest.TestCase):
         plan = normalize_split_plan(raw)
         names = [item["name"] for item in plan["segments"]]
         self.assertIn("其他", names)
-        self.assertIn("通讯及数据中心其他", names)
-        self.assertEqual(len(names), len(set(names)))
-        by_name = {item["name"]: item for item in plan["segments"]}
-        self.assertEqual(by_name["其他"]["parent"], "")
-        self.assertEqual(by_name["通讯及数据中心其他"]["parent"], "通讯及数据中心")
+        self.assertEqual(names.count("其他"), 2)
+        self.assertIn("分部名称重复", validate_split_plan(plan))
         for item in plan["segments"]:
             self.assertNotIn("method", item)
             self.assertNotIn("why_method", item)
-
-    def test_drilled_plan_does_not_reserve_parent_residual(self):
-        deps = SplitAgentDeps(
-            company="中芯国际",
-            ticker="688981",
-            forecast_years=["2026"],
-            official_names=["集成电路晶圆制造代工"],
-            official_rows=[],
-            search=lambda *_a, **_k: [],
-        )
-        plan = CaliberDraft(
-            caliber="drilled",
-            official_parents=["集成电路晶圆制造代工"],
-            segments=[
-                CaliberRow(name="智能手机", parent="集成电路晶圆制造代工"),
-                CaliberRow(name="消费电子", parent="集成电路晶圆制造代工"),
-            ],
-        )
-        filled = _fill_caliber(deps, plan)
-        names = [item.name for item in filled.segments]
-        self.assertEqual(names, ["智能手机", "消费电子", "其他"])
 
     def test_plug_parent_residual_only_when_children_miss_parent(self):
         rows = [{"period": "2025A", "name": "集成电路晶圆制造代工", "revenue_yi": 100.0}]
@@ -144,7 +120,7 @@ class ResidualNameTests(unittest.TestCase):
         self.assertEqual(added_none, [])
         self.assertEqual([item["name"] for item in kept], ["智能手机", "其他"])
 
-    def test_parent_residual_alias_renames_to_canonical(self):
+    def test_parent_residual_alias_is_preserved(self):
         plan = normalize_split_plan(
             {
                 "caliber": "drilled",
@@ -158,65 +134,13 @@ class ResidualNameTests(unittest.TestCase):
             }
         )
         names = [item["name"] for item in plan["segments"]]
-        self.assertEqual(names.count("3C电子产品其他"), 1)
-        self.assertNotIn("3C电子产品其余部分", names)
+        self.assertIn("3C电子产品其余部分", names)
         self.assertEqual(validate_split_plan(plan), [])
         self.assertTrue(
             is_residual_name("3C电子产品其余部分", official_parents=["3C电子产品"])
         )
 
-    def test_single_parent_keeps_company_residual_distinct(self):
-        deps = SplitAgentDeps(
-            company="工业富联",
-            ticker="601138",
-            forecast_years=["2026"],
-            official_names=["3C电子产品"],
-            official_rows=[],
-            search=lambda *_a, **_k: [],
-        )
-        plan = CaliberDraft(
-            caliber="drilled",
-            official_parents=["3C电子产品"],
-            segments=[
-                CaliberRow(name="云计算", parent="3C电子产品"),
-                CaliberRow(name="通信及移动网络设备", parent="3C电子产品"),
-                CaliberRow(name="3C电子产品其他", parent="3C电子产品"),
-                CaliberRow(name="其他", parent=""),
-            ],
-        )
-        filled = _fill_caliber(deps, plan)
-        names = [item.name for item in filled.segments]
-        self.assertEqual(len(names), len(set(names)))
-        other = next(item for item in filled.segments if item.name == "其他")
-        self.assertEqual(other.parent, "")
-        parent_other = next(item for item in filled.segments if item.name == "3C电子产品其他")
-        self.assertEqual(parent_other.parent, "3C电子产品")
-
-    def test_official_plan_gets_company_residual(self):
-        deps = SplitAgentDeps(
-            company="宁德时代",
-            ticker="300750",
-            forecast_years=["2026"],
-            official_names=["动力电池系统", "储能电池系统"],
-            official_rows=[],
-            search=lambda *_a, **_k: [],
-        )
-        plan = CaliberDraft(
-            caliber="official",
-            official_parents=["动力电池系统", "储能电池系统"],
-            segments=[
-                CaliberRow(name="动力电池系统", parent="动力电池系统"),
-                CaliberRow(name="储能电池系统", parent="储能电池系统"),
-            ],
-        )
-        filled = _fill_caliber(deps, plan)
-        names = [item.name for item in filled.segments]
-        self.assertIn("其他", names)
-        other = next(item for item in filled.segments if item.name == "其他")
-        self.assertEqual(other.parent, "")
-        self.assertFalse(hasattr(other, "method") and other.method)
-
-    def test_normalize_injects_company_residual(self):
+    def test_normalize_preserves_candidate_without_company_residual(self):
         plan = normalize_split_plan(
             {
                 "caliber": "official",
@@ -228,12 +152,9 @@ class ResidualNameTests(unittest.TestCase):
             }
         )
         names = [item["name"] for item in plan["segments"]]
-        self.assertIn("其他", names)
-        other = next(item for item in plan["segments"] if item["name"] == "其他")
-        self.assertEqual(other["parent"], "")
-        self.assertNotIn("method", other)
+        self.assertEqual(names, ["动力电池系统", "储能电池系统"])
 
-    def test_validate_requires_company_residual(self):
+    def test_candidate_validation_accepts_no_explicit_residual(self):
         errors = validate_split_plan(
             {
                 "caliber": "official",
@@ -244,7 +165,7 @@ class ResidualNameTests(unittest.TestCase):
                 ],
             }
         )
-        self.assertTrue(any("公司级残差" in item for item in errors))
+        self.assertEqual(errors, [])
 
 
 class MethodPickTests(unittest.TestCase):
@@ -319,103 +240,24 @@ class MethodPickTests(unittest.TestCase):
 
 
 class HistFillContractTests(unittest.TestCase):
-    def test_parent_recon_and_no_parent_dump(self):
-        names = ["消费电子", "汽车电子", "电脑互联", "通讯互联", "通讯及数据中心其他", "其他"]
-        segs = [
-            {"name": "消费电子", "parent": "消费电子"},
-            {"name": "汽车电子", "parent": "汽车电子"},
-            {"name": "电脑互联", "parent": "通讯及数据中心"},
-            {"name": "通讯互联", "parent": "通讯及数据中心"},
-            {"name": "通讯及数据中心其他", "parent": "通讯及数据中心"},
-            {"name": "其他", "parent": ""},
-        ]
-        official_rows = [
-            {"period": "2025A", "name": "消费电子", "revenue_yi": 700.0, "is_total": False},
-            {"period": "2025A", "name": "汽车电子", "revenue_yi": 100.0, "is_total": False},
-            {"period": "2025A", "name": "通讯及数据中心", "revenue_yi": 150.0, "is_total": False},
-            {"period": "2025A", "name": "其他", "revenue_yi": 50.0, "is_total": False},
-        ]
+    def test_agent_changes_preliminary_split_and_declares_subtotal(self):
         deps = HistFillDeps(
-            company="立讯精密",
-            ticker="002475",
-            hist_periods=["2025A"],
-            forecast_years=["2026"],
-            revenue=[1000.0],
-            plan_names=names,
-            plan_segments=segs,
-            official_names=["消费电子", "汽车电子", "通讯及数据中心"],
-            official_rows=official_rows,
-            search=lambda *a, **k: [],
+            company="测试公司", ticker="000001", hist_periods=["2025A"], forecast_years=[],
+            revenue=[110.0], plan_names=["屠宰、肉食产品"],
+            plan_segments=[{"name": "屠宰、肉食产品", "parent": "屠宰、肉食产品"}],
+            official_names=["屠宰、肉食产品"],
+            official_rows=[{"name": "屠宰、肉食产品", "period": "2025A", "revenue_yi": 100.0}],
+            search=lambda *_: [],
         )
-        dumped = hist_errors(
-            deps,
-            _hist_draft(
-                {
-                    "消费电子": 700.0,
-                    "汽车电子": 100.0,
-                    "电脑互联": 0.0,
-                    "通讯互联": 150.0,
-                    "通讯及数据中心其他": 0.0,
-                    "其他": 50.0,
-                }
-            ),
-        )
-        self.assertTrue(any("不要把父口径" in item for item in dumped))
-
-        ok = hist_errors(
-            deps,
-            _hist_draft(
-                {
-                    "消费电子": 700.0,
-                    "汽车电子": 100.0,
-                    "电脑互联": 0.0,
-                    "通讯互联": 0.0,
-                    "通讯及数据中心其他": 150.0,
-                    "其他": 50.0,
-                }
-            ),
-        )
-        self.assertEqual(ok, [])
-
-    def test_missing_parent_plug_waits_for_later_row(self):
-        names = ["智能手机", "其他"]
-        segs = [
-            {"name": "智能手机", "parent": "集成电路晶圆制造代工"},
-            {"name": "其他", "parent": ""},
-        ]
-        deps = HistFillDeps(
-            company="中芯国际",
-            ticker="688981",
-            hist_periods=["2025A"],
-            forecast_years=["2026"],
-            revenue=[110.0],
-            plan_names=names,
-            plan_segments=segs,
-            official_names=["集成电路晶圆制造代工"],
-            official_rows=[
-                {"period": "2025A", "name": "集成电路晶圆制造代工", "revenue_yi": 100.0, "is_total": False},
-            ],
-            search=lambda *a, **k: [],
-        )
-        short = hist_errors(deps, _hist_draft({"智能手机": 80.0, "其他": 10.0}))
-        self.assertFalse(any("对不上" in item for item in short))
-        stuffed = hist_errors(deps, _hist_draft({"智能手机": 80.0, "其他": 30.0}))
-        self.assertTrue(any("未补的父项差额" in item for item in stuffed))
-        almost = hist_errors(deps, _hist_draft({"智能手机": 99.95, "其他": 10.05}))
-        self.assertTrue(any("对不上" in item for item in almost))
-        self.assertFalse(any("容差" in item for item in almost))
-        # 券商推算微尾差（99.95 vs 100.0，quality != 直接披露）须由 Agent 自行轧平
-        broker_tiny = hist_errors(deps, _hist_draft({"智能手机": 99.95, "其他": 10.0}))
-        self.assertTrue(any("直接在子项中轧平" in item for item in broker_tiny))
-        # 子项加总超过父项（负残差）必须拦截
-        over_parent = hist_errors(deps, _hist_draft({"智能手机": 100.05, "其他": 9.95}))
-        self.assertTrue(any("超过年报父项" in item for item in over_parent))
-        # 年报直接披露的子项加总不等时，允许保留差额由程序补齐 XX其他
-        direct_draft = _hist_draft({"智能手机": 99.95, "其他": 10.0})
-        for seg in direct_draft.segments:
-            if seg.name == "智能手机":
-                seg.years[0].quality = "直接披露"
-        self.assertEqual(hist_errors(deps, direct_draft), [])
+        draft = _hist_draft({"屠宰": 80.0, "肉食产品": 20.0, "其他": 10.0})
+        draft.subtotals = [SubtotalCheck(year="2025A", source="R1", segments=["屠宰", "肉食产品"])]
+        for segment in draft.segments[:2]:
+            segment.parent = "屠宰、肉食产品"
+        self.assertEqual(hist_errors(deps, draft), [])
+        draft.segments[0].years[0].amount = 81
+        draft.segments[-1].years[0].amount = 9
+        self.assertTrue(any("小计 R1 合计 101.0" in error for error in hist_errors(deps, draft)))
+        self.assertEqual(draft.segments[0].years[0].amount, 81)
 
     def test_plug_parent_residual_handles_renamed_parent_across_years(self):
         rows = [{"period": "2025A", "name": "集成电路晶圆制造代工", "revenue_yi": 100.0}]
@@ -439,32 +281,6 @@ class HistFillContractTests(unittest.TestCase):
         self.assertEqual(added, ["集成电路晶圆制造代工其他"])
         plug_row = next(item for item in plugged if item["name"] == "集成电路晶圆制造代工其他")
         self.assertEqual(plug_row["historical_revenue"], {"2024A": 0.0, "2025A": 20.0})
-
-    def test_missing_company_residual_fails_before_fill(self):
-        deps = HistFillDeps(
-            company="宁德时代",
-            ticker="300750",
-            hist_periods=["2025A"],
-            forecast_years=["2026"],
-            revenue=[4237.0183],
-            plan_names=["动力电池系统", "储能电池系统"],
-            plan_segments=[
-                {"name": "动力电池系统", "parent": "动力电池系统"},
-                {"name": "储能电池系统", "parent": "储能电池系统"},
-            ],
-            official_names=["动力电池系统", "储能电池系统"],
-            official_rows=[
-                {"period": "2025A", "name": "动力电池系统", "revenue_yi": 3165.0637, "is_total": False},
-                {"period": "2025A", "name": "储能电池系统", "revenue_yi": 624.3982, "is_total": False},
-            ],
-            search=lambda *_a, **_k: [],
-        )
-        errors = plan_slot_errors(deps)
-        self.assertTrue(any("公司级残差" in item for item in errors))
-        deps.plan_names = ["动力电池系统", "储能电池系统", "其他"]
-        deps.plan_segments.append({"name": "其他", "parent": ""})
-        self.assertEqual(plan_slot_errors(deps), [])
-
 
 class GrowthRateTests(unittest.TestCase):
     def test_percent_and_fraction(self):
@@ -745,7 +561,8 @@ def _hist_draft(amounts: dict[str, float]) -> HistFill:
         segments=[
             HistSeg(
                 name=name,
-                years=[HistCell(year="2025A", amount=amount, quality="倒推", why="测")],
+                years=[HistCell(year="2025A", amount=amount, quality="倒推", why="测",
+                                calculation=Calculation(operation="sum", operands=[amount]))],
             )
             for name, amount in amounts.items()
         ],

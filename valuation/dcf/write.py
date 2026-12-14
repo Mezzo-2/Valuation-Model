@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 
 from valuation.comein.comein import ComeinClient
+from valuation.dcf.bridge import complete_bridge, missing_bridge
 from valuation.dcf.calculate import calculate_dcf, valuation_date
 from valuation.dcf.fetch import collect
 from valuation.shared.io import dump_json, load_json, logs_dir, spec_dir
@@ -12,17 +13,24 @@ from valuation.shared.io import dump_json, load_json, logs_dir, spec_dir
 def run_dcf(run_dir, *, refresh=False):
     from valuation.workbook.load_json import load_spec
     root = spec_dir(run_dir)
-    spec = load_spec(run_dir)
+    spec = load_spec(run_dir, load_dcf=False) if refresh else load_spec(run_dir)
     path = root / 'dcf_inputs.json'
     if path.exists() and not refresh:
         inputs = load_json(path)
+        if inputs.get('cashflow') and missing_bridge(inputs.get('bridge')):
+            try:
+                collected = load_json(logs_dir(run_dir) / 'dcf' / 'collected.json')
+            except (OSError, ValueError):
+                collected = {}
+            if complete_bridge(spec['facts'], inputs, collected.get('financial_records') or []):
+                dump_json(path, inputs)
     else:
         facts = spec['facts']
         try:
             from valuation.dcf.assumptions import propose
             with ComeinClient() as mcp:
                 collected = collect(facts, mcp, logs_dir(run_dir) / 'dcf')
-                inputs = propose(spec, collected, mcp=mcp, run_dir=run_dir)
+                inputs = propose(spec, collected, mcp=mcp, run_dir=run_dir, use_previous=not refresh)
         except Exception as exc:
             # 外部服务失败只影响DCF，保留真实缺项；没有备用默认ERP或现金流比例。
             inputs = {'enabled': True, 'company': facts['company'], 'ticker': facts['ticker'],
@@ -36,7 +44,7 @@ def run_dcf(run_dir, *, refresh=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='补取并生成DCF假设；已有输入时仅重算')
+    parser = argparse.ArgumentParser(description='补取并生成DCF假设；已有输入时补齐价值桥接并重算')
     parser.add_argument('--run-dir', required=True)
     parser.add_argument('--refresh', action='store_true')
     args = parser.parse_args()

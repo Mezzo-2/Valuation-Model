@@ -30,6 +30,7 @@ MARKET_LABELS = (
 PCT_MARKET_KEYS = frozenset(
     {"chg_1d", "chg_1w", "chg_1m", "chg_3m", "chg_6m", "chg_ytd"}
 )
+MARKET_QUOTE_FIELDS = ("regular_market", "market_value", "valuation", "standardized_info", "period_change")
 
 
 def build_company_info(
@@ -41,7 +42,8 @@ def build_company_info(
 ) -> dict[str, Any]:
     detail = _first_row(details)
     quote = _first_row(price)
-    std = _block(detail, "standardized_info") or _block(quote, "standardized_info")
+    quote_std = _block(quote, "standardized_info")
+    std = _block(detail, "standardized_info") or quote_std
     industry = _block(detail, "industry_concepts")
     profile = _block(detail, "business_profile")
     management = _block(detail, "management")
@@ -64,13 +66,17 @@ def build_company_info(
     out_market = _omit(
         {
             "price": _plain(regular.get("latestPrice") or regular.get("latest_price")),
-            "as_of": _text(std.get("snapshotDate") or std.get("snapshot_date") or std.get("dataTime"))[:10],
-            "chg_1d": _pct(change.get("pctChange") or change.get("pct_change")),
-            "chg_1w": _pct(change.get("periodReturn1w") or change.get("period_return_1w")),
-            "chg_1m": _pct(change.get("periodReturn1m") or change.get("period_return_1m")),
-            "chg_3m": _pct(change.get("periodReturn3m") or change.get("period_return_3m")),
-            "chg_6m": _pct(change.get("periodReturn6m") or change.get("period_return_6m")),
-            "chg_ytd": _pct(change.get("periodReturnYtd") or change.get("period_return_ytd")),
+            "as_of": next(
+                (value[:10] for key in ("snapshotDate", "snapshot_date", "dataTime", "data_time")
+                 if (value := _text(quote_std.get(key)))),
+                "",
+            ),
+            "chg_1d": _pct(change, "pctChange", "pct_change"),
+            "chg_1w": _pct(change, "periodReturn1w", "period_return_1w"),
+            "chg_1m": _pct(change, "periodReturn1m", "period_return_1m"),
+            "chg_3m": _pct(change, "periodReturn3m", "period_return_3m"),
+            "chg_6m": _pct(change, "periodReturn6m", "period_return_6m"),
+            "chg_ytd": _pct(change, "periodReturnYtd", "period_return_ytd"),
             "mcap_yi": _yi(mcap.get("totalMarketValue") or mcap.get("total_market_value")),
             "float_mcap_yi": _yi(mcap.get("floatMarketValue") or mcap.get("float_market_value")),
         }
@@ -103,13 +109,15 @@ def profile_rows(info: dict[str, Any]) -> list[tuple[str, str]]:
     return rows
 
 
-def market_rows(info: dict[str, Any]) -> list[tuple[str, Any, bool]]:
+def market_rows(info: dict[str, Any], *, show_missing: bool = False) -> list[tuple[str, Any, bool]]:
     market = info.get("market") or {}
     rows: list[tuple[str, Any, bool]] = []
     for key, label in MARKET_LABELS:
         value = market.get(key)
         if value in (None, ""):
-            continue
+            if not show_missing or (key != "as_of" and key not in PCT_MARKET_KEYS):
+                continue
+            value = "-"
         rows.append((label, value, key in PCT_MARKET_KEYS))
     return rows
 
@@ -152,16 +160,14 @@ def _plain(value: Any) -> float | None:
     return parse_plain(value)
 
 
-def _pct(value: Any) -> float | None:
-    if value is None or value == "":
-        return None
-    text = str(value).strip().replace(",", "")
-    if text in {"无数据", "--", "-"}:
-        return None
-    if text.endswith("%"):
-        number = _plain(text[:-1])
-        return None if number is None else number / 100.0
-    return _plain(text)
+def _pct(change: dict, *keys: str) -> float | None:
+    for key in keys:
+        text = str(change.get(key, "")).strip()
+        percent = text.endswith("%")
+        number = _plain(text[:-1] if percent else text)
+        if number is not None:
+            return number / 100.0 if percent else number
+    return None
 
 
 def _yi(value: Any) -> float | None:

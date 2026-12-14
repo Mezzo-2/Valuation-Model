@@ -5,7 +5,7 @@ import unittest
 from openpyxl import Workbook
 
 from valuation.segment_split.hist_agent import (
-    HistCell, HistFill, HistFillDeps, HistSeg, SourceDocument, hist_errors, notes_from_draft,
+    Calculation, HistCell, HistFill, HistFillDeps, HistSeg, SourceDocument, hist_errors, notes_from_draft,
 )
 from valuation.segment_split.presentation import source_files
 from valuation.workbook.adapt import adapt_split
@@ -29,24 +29,29 @@ class SplitPresentationTests(unittest.TestCase):
             ],
         }
         self.official = {"item_classify": "按产品", "rows": [
-            {"period": "2025A", "name": "硬件", "publish_date": "2026-03-31"},
-            {"period": "2025A", "name": "软件", "publish_date": "2026-03-31"},
-            {"period": "2024A", "name": "硬件", "publish_date": "2025-03-28"},
+            {"period": "2025A", "name": "硬件", "revenue_yi": 70, "publish_date": "2026-03-31"},
+            {"period": "2025A", "name": "软件", "revenue_yi": 25, "publish_date": "2026-03-31"},
+            {"period": "2024A", "name": "硬件", "revenue_yi": 60, "publish_date": "2025-03-28"},
         ]}
         self.draft = HistFill(
             fill_method="官方抄录",
             segments=[
                 HistSeg(name="硬件", years=[
-                    HistCell(year="2024A", amount=60, quality="直接披露", why="年报披露数"),
-                    HistCell(year="2025A", amount=70, quality="直接披露", why="年报披露数"),
+                    HistCell(year="2024A", amount=60, quality="直接披露", why="年报披露数",
+                             calculation=Calculation(operation="sum", operands=["R3"])),
+                    HistCell(year="2025A", amount=70, quality="直接披露", why="年报披露数",
+                             calculation=Calculation(operation="sum", operands=["R1"])),
                 ]),
                 HistSeg(name="软件", years=[
                     HistCell(year="2024A", amount=30, quality="有据可查", why="券商报告"),
-                    HistCell(year="2025A", amount=25, quality="直接披露", why="年报披露数"),
+                    HistCell(year="2025A", amount=25, quality="直接披露", why="年报披露数",
+                             calculation=Calculation(operation="sum", operands=["R2"])),
                 ]),
                 HistSeg(name="其他", years=[
-                    HistCell(year="2024A", amount=10, quality="倒推", why="收入减已列分部"),
-                    HistCell(year="2025A", amount=15, quality="倒推", why="收入减已列分部"),
+                    HistCell(year="2024A", amount=10, quality="倒推", why="收入减已列分部",
+                             calculation=Calculation(operation="difference", operands=["TOTAL", "SEG:硬件", "SEG:软件"])),
+                    HistCell(year="2025A", amount=15, quality="倒推", why="收入减已列分部",
+                             calculation=Calculation(operation="difference", operands=["TOTAL", "SEG:硬件", "SEG:软件"])),
                 ]),
             ],
             split_logic="按年报产品口径保留硬件、软件；未单列金额列入其他。",
@@ -77,6 +82,15 @@ class SplitPresentationTests(unittest.TestCase):
         ws = wb.active
         self.assertEqual([ws.cell(2, i).value for i in range(1, 6)], ["分部名称", "2024A", "2025A", "单位", "备注"])
         labels = [ws.cell(r, 1).value for r in range(1, ws.max_row + 1)]
+        total_row = labels.index("合计") + 1
+        footnote = ws.cell(total_row + 1, 1)
+        self.assertIn("分部父口径按最新年报划分", footnote.value)
+        self.assertTrue(footnote.font.italic)
+        self.assertEqual(footnote.font.color.rgb[-6:], "647084")
+        self.assertIsNone(footnote.fill.patternType)
+        self.assertIn(f"A{total_row + 1}:E{total_row + 1}", ws.merged_cells)
+        self.assertTrue(all(ws.cell(total_row + 2, col).value is None for col in range(1, 6)))
+        self.assertEqual(ws.cell(total_row + 3, 1).value, "拆分逻辑")
         self.assertEqual([x for x in labels if x in {"拆分逻辑", "结构变化", "其他业务说明", "来源文件"}],
                          ["拆分逻辑", "结构变化", "其他业务说明", "来源文件"])
         self.assertNotIn("历史数据说明", labels)
@@ -103,17 +117,18 @@ class SplitPresentationTests(unittest.TestCase):
         notes = notes_from_draft(self.facts, self.plan, self.official, self.draft, hits=[])
         self.assertNotIn("业务跟踪", source_files(notes))
 
-    def test_drilled_split_requires_a_verified_document(self):
+    def test_submitted_source_document_must_match_retrieved_material(self):
         deps = HistFillDeps(
-            company="测试公司", ticker="000001", hist_periods=["2025A"],
-            forecast_years=["2026"], revenue=[110.0],
+            company="测试公司", ticker="000001", hist_periods=["2024A", "2025A"],
+            forecast_years=["2026"], revenue=[100.0, 110.0],
             plan_names=["硬件", "软件", "其他"], plan_segments=self.plan["segments"],
-            official_names=[], official_rows=[], search=lambda *_args: [],
-            plan_caliber="drilled",
+            official_names=[], official_rows=self.official["rows"], search=lambda *_args: [],
             prior_hits=[{"title": "业务跟踪", "date": "2025-08-01"}],
         )
-        no_docs = self.draft.model_copy(update={"source_documents": []})
-        self.assertTrue(any("须列至少一份" in error for error in hist_errors(deps, no_docs)))
+        unknown_doc = self.draft.model_copy(update={
+            "source_documents": [SourceDocument(title="不在检索结果中的报告", date="2025-08-01")]
+        })
+        self.assertTrue(any("来源文件不在检索结果中" in error for error in hist_errors(deps, unknown_doc)))
         self.assertEqual(hist_errors(deps, self.draft), [])
 
 
