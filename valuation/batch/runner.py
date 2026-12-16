@@ -24,7 +24,7 @@ from valuation.shared.state import STATE_NAME, load_state
 DEFAULT_CASES = Path(__file__).with_name("cases.json")
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 RESULT_FIELDS = (
-    "ticker", "name", "status", "rating", "upside_pct", "stage", "error",
+    "ticker", "name", "method", "status", "valuation_status", "rating", "upside_pct", "stage", "error",
     "elapsed_seconds", "total_elapsed_seconds", "dcf_status", "run_id", "workbook", "log",
 )
 
@@ -148,6 +148,33 @@ def verified_result(batch_dir: Path, run_dir: Path, ticker: str) -> dict:
         if not artifact.is_file() or artifact.stat().st_size == 0:
             raise ValueError(f"缺少有效产物 {artifact.name}")
     snapshot = load_json(run_dir / "snapshot.json")
+    if state.get("workflow") == "pb" or snapshot.get("workflow") == "pb":
+        if snapshot.get("ticker") != ticker:
+            raise ValueError("P/B 估值快照股票代码不匹配")
+        v_status = snapshot.get("valuation_status") or "insufficient_data"
+        val_block = snapshot.get("valuation") or {}
+        if v_status == "forward_valued":
+            rating, upside = val_block.get("rating"), val_block.get("upside")
+            if rating not in ("买入", "观察"):
+                raise ValueError("P/B 估值快照缺少有效评级")
+            if type(upside) not in (int, float) or not math.isfinite(upside):
+                raise ValueError("P/B 估值快照的上行空间无效")
+            return {
+                "method": "pb", "status": "success", "valuation_status": v_status,
+                "stage": "certify", "rating": rating, "upside": upside,
+                "workbook": str(workbook.relative_to(batch_dir)), "dcf_status": "not_applicable",
+                "dcf_gaps": [], "format_warnings": certify.get("format_fails", []),
+                "data_warnings": certify.get("data_warnings", []),
+            }
+        missing_msg = "；".join(snapshot.get("missing_items") or ["缺少前瞻估值必要输入"])
+        return {
+            "method": "pb", "status": "insufficient_data", "valuation_status": v_status,
+            "stage": "certify", "rating": "", "upside": None, "error": missing_msg,
+            "workbook": str(workbook.relative_to(batch_dir)), "dcf_status": "not_applicable",
+            "dcf_gaps": [], "format_warnings": certify.get("format_fails", []),
+            "data_warnings": certify.get("data_warnings", []),
+        }
+
     rating, upside = snapshot["valuation"]["rating"], snapshot["valuation"]["upside"]
     if snapshot.get("ticker") != ticker or rating not in ("买入", "观察"):
         raise ValueError("估值快照缺少有效评级或股票代码不匹配")
@@ -155,7 +182,8 @@ def verified_result(batch_dir: Path, run_dir: Path, ticker: str) -> dict:
         raise ValueError("估值快照的上行空间无效")
     dcf = snapshot.get("dcf") or {}
     return {
-        "status": "success", "stage": "certify", "rating": rating, "upside": upside,
+        "method": "pe", "status": "success", "valuation_status": "forward_valued",
+        "stage": "certify", "rating": rating, "upside": upside,
         "workbook": str(workbook.relative_to(batch_dir)), "dcf_status": dcf.get("status"),
         "dcf_gaps": dcf.get("gaps", []), "format_warnings": certify.get("format_fails", []),
         "data_warnings": certify.get("data_warnings", []),

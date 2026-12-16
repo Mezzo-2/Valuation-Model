@@ -1,0 +1,473 @@
+"""独立 P/B 估值流程单测与端到端回归测试。"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from openpyxl import load_workbook
+
+from valuation.batch.runner import verified_result
+from valuation.pb.calculate import calculate_pb, compute_bvps, percentile_inc
+from valuation.pb.financials import (
+    normalize_period_common_equity,
+    parse_profit_forecast_records,
+)
+from valuation.pb.report import write_pb_dossier, write_pb_snapshot
+from valuation.pb.research import run_pb_research
+from valuation.pb.routing import RoutingError, classify_from_detail_row, classify_security
+from valuation.pb.schema import SCHEMA_VERSION, tagged_value
+from valuation.pb.workbook import (
+    PB_SHEET_ORDER,
+    _ExcelEvaluator,
+    build_pb_workbook,
+    certify_pb_workbook,
+)
+from valuation.pb.workflow import run_pb
+from valuation.shared.io import dump_json
+from valuation.shared.state import load_state, new_state, save_state
+
+
+def _synthetic_inputs_and_forecast() -> tuple[dict, dict, dict]:
+    """构造与《P-B估值独立实施方案》第 7 节完全一致的合成用例。"""
+    inputs = {
+        "schema_version": SCHEMA_VERSION,
+        "valuation_date": "2026-12-15",
+        "target_fiscal_year": 2026,
+        "forecast_years": [2026, 2027, 2028],
+        "security": {
+            "ticker": "600036.SH",
+            "canonical_code": "600036.SH",
+            "code6": "600036",
+            "company": "合成银行",
+            "matched_name": "合成银行",
+            "market_type": "A",
+            "sector": "bank",
+            "subsector": "joint_stock_bank",
+            "sw_industry": "银行 / 股份制银行",
+        },
+        "market": {
+            "full_code": "600036.SH",
+            "code6": "600036",
+            "name": "合成银行",
+            "price": 40.0,
+            "valuation_date": "2026-12-15",
+            "quote_time": "2026-12-15 15:00:00",
+            "currency": "CNY",
+            "total_shares_m": 20000.0,
+            "mcap_yi": 8000.0,
+            "quote_pb": 0.80,
+            "quote_bvps": 50.0,
+        },
+        "historical_annual": [
+            {
+                "fiscal_year": 2023, "period_label": "2023A", "report_date": "2023-12-31",
+                "revenue_yi": 3000.0, "net_profit_yi": 900.0, "parent_net_profit_yi": 900.0,
+                "non_common_distribution_yi": 50.0, "common_net_profit_yi": 850.0,
+                "total_equity_yi": 9500.0, "minority_equity_yi": 100.0, "parent_equity_yi": 9400.0,
+                "other_equity_instruments_yi": 1000.0, "common_equity_yi": 8400.0,
+                "ending_shares_m": 20000.0, "disclosed_bvps": 42.0, "recomputed_bvps": 42.0,
+                "common_bvps": 42.0, "basic_eps": 4.25, "roe": 0.11, "oci_yi": 10.0,
+            },
+            {
+                "fiscal_year": 2024, "period_label": "2024A", "report_date": "2024-12-31",
+                "revenue_yi": 3100.0, "net_profit_yi": 950.0, "parent_net_profit_yi": 950.0,
+                "non_common_distribution_yi": 50.0, "common_net_profit_yi": 900.0,
+                "total_equity_yi": 10100.0, "minority_equity_yi": 100.0, "parent_equity_yi": 10000.0,
+                "other_equity_instruments_yi": 1000.0, "common_equity_yi": 9000.0,
+                "ending_shares_m": 20000.0, "disclosed_bvps": 45.0, "recomputed_bvps": 45.0,
+                "common_bvps": 45.0, "basic_eps": 4.50, "roe": 0.105, "oci_yi": 15.0,
+            },
+            {
+                "fiscal_year": 2025, "period_label": "2025A", "report_date": "2025-12-31",
+                "revenue_yi": 3200.0, "net_profit_yi": 1000.0, "parent_net_profit_yi": 1000.0,
+                "non_common_distribution_yi": 50.0, "common_net_profit_yi": 950.0,
+                "total_equity_yi": 10600.0, "minority_equity_yi": 100.0, "parent_equity_yi": 10500.0,
+                "other_equity_instruments_yi": 1000.0, "common_equity_yi": 9500.0,
+                "ending_shares_m": 20000.0, "disclosed_bvps": 47.5, "recomputed_bvps": 47.5,
+                "common_bvps": 47.5, "basic_eps": 4.75, "roe": 0.102, "oci_yi": 12.0,
+            },
+        ],
+        "latest_interim": {
+            "fiscal_year": 2026, "report_type": "Q3", "period_label": "2026Q3",
+            "report_date": "2026-09-30", "publish_date": "2026-10-30",
+            "parent_equity_yi": 11000.0, "other_equity_instruments_yi": 1000.0,
+            "common_equity_yi": 10000.0, "common_equity_tag": "derived",
+            "common_equity_basis": "归母权益减去其他权益工具",
+            "common_net_profit_yi": 700.0, "common_net_profit_tag": "actual",
+            "ending_shares_m": 20000.0, "disclosed_bvps": 50.0, "common_bvps": 50.0,
+            "common_bvps_tag": "actual",
+        },
+        "consensus_forecast": {},
+        "peers": [],
+        "data_gaps": [],
+    }
+    research = {
+        "schema_version": SCHEMA_VERSION,
+        "valuation_date": "2026-12-15",
+        "search_window_start": "2025-12-15",
+        "target_fiscal_year": 2026,
+        "security": {"ticker": "600036.SH", "company": "合成银行", "sector": "bank"},
+        "retrieval_status": "ok",
+        "retrieval_errors": [],
+        "excluded_after_valuation_date_count": 0,
+        "events": [],
+        "quantified_adjustments": [],
+        "qualitative_risks": [],
+        "research_gaps": [],
+    }
+    forecast = {
+        "schema_version": SCHEMA_VERSION,
+        "valuation_date": "2026-12-15",
+        "target_fiscal_year": 2026,
+        "forecast_years": [2026, 2027, 2028],
+        "starting_point": {
+            "period_label": "2026Q3",
+            "report_date": "2026-09-30",
+            "fiscal_year": 2026,
+            "is_full_year": False,
+            "report_type": "Q3",
+            "common_equity_yi": tagged_value(10000.0, "derived"),
+            "ytd_common_profit_yi": tagged_value(700.0, "actual"),
+        },
+        "yearly_forecast": {
+            "2026": {
+                "fiscal_year": 2026,
+                "consensus_net_profit_yi": tagged_value(1050.0, "actual"),
+                "non_common_profit_adjustment_yi": tagged_value(-50.0, "derived"),
+                "event_profit_adjustment_yi": tagged_value(0.0, "estimated"),
+                "model_common_net_profit_yi": tagged_value(1000.0, "derived"),
+                "common_dividends_yi": tagged_value(40.0, "estimated"),
+                "common_oci_yi": tagged_value(20.0, "estimated"),
+                "other_equity_changes_yi": tagged_value(-10.0, "estimated"),
+                "ending_common_shares_m": tagged_value(20000.0, "estimated"),
+            },
+            "2027": {
+                "fiscal_year": 2027,
+                "consensus_net_profit_yi": tagged_value(1100.0, "actual"),
+                "non_common_profit_adjustment_yi": tagged_value(-50.0, "derived"),
+                "event_profit_adjustment_yi": tagged_value(0.0, "estimated"),
+                "model_common_net_profit_yi": tagged_value(1050.0, "derived"),
+                "common_dividends_yi": tagged_value(315.0, "estimated"),
+                "common_oci_yi": tagged_value(0.0, "estimated"),
+                "other_equity_changes_yi": tagged_value(0.0, "estimated"),
+                "ending_common_shares_m": tagged_value(20000.0, "estimated"),
+            },
+            "2028": {
+                "fiscal_year": 2028,
+                "consensus_net_profit_yi": tagged_value(1150.0, "actual"),
+                "non_common_profit_adjustment_yi": tagged_value(-50.0, "derived"),
+                "event_profit_adjustment_yi": tagged_value(0.0, "estimated"),
+                "model_common_net_profit_yi": tagged_value(1100.0, "derived"),
+                "common_dividends_yi": tagged_value(330.0, "estimated"),
+                "common_oci_yi": tagged_value(0.0, "estimated"),
+                "other_equity_changes_yi": tagged_value(0.0, "estimated"),
+                "ending_common_shares_m": tagged_value(20000.0, "estimated"),
+            },
+        },
+        "peers": [
+            {
+                "ticker": "601166.SH", "name": "同业甲", "subsector": "joint_stock_bank",
+                "price": 7.0, "price_date": "2026-12-15", "actual_period": "2026Q3",
+                "actual_bvps": 9.5, "target_fiscal_year": 2026, "forward_bvps": 10.0,
+                "roe": 0.10, "eligible": True, "note": "合格同业",
+            },
+            {
+                "ticker": "601998.SH", "name": "同业乙", "subsector": "joint_stock_bank",
+                "price": 8.0, "price_date": "2026-12-15", "actual_period": "2026Q3",
+                "actual_bvps": 9.6, "target_fiscal_year": 2026, "forward_bvps": 10.0,
+                "roe": 0.11, "eligible": True, "note": "合格同业",
+            },
+            {
+                "ticker": "000001.SZ", "name": "同业丙", "subsector": "joint_stock_bank",
+                "price": 9.0, "price_date": "2026-12-15", "actual_period": "2026Q3",
+                "actual_bvps": 9.8, "target_fiscal_year": 2026, "forward_bvps": 10.0,
+                "roe": 0.12, "eligible": True, "note": "合格同业",
+            },
+        ],
+        "target_pb_override": {"value": None, "basis": "", "event_refs": []},
+    }
+    return inputs, research, forecast
+
+
+class PbCalculationTests(unittest.TestCase):
+    def test_synthetic_example_matches_spec_exactly(self):
+        inputs, _, forecast = _synthetic_inputs_and_forecast()
+        res = calculate_pb(inputs, forecast)
+        self.assertEqual(res["valuation_status"], "forward_valued")
+        self.assertAlmostEqual(res["actual"]["actual_pb"], 0.80, places=4)
+        y1 = res["yearly_results"][0]
+        self.assertAlmostEqual(y1["ending_common_equity_yi"], 10270.0, places=4)
+        self.assertAlmostEqual(y1["bvps"], 51.35, places=4)
+        self.assertAlmostEqual(res["peers"]["p25"], 0.75, places=4)
+        self.assertAlmostEqual(res["peers"]["p50"], 0.80, places=4)
+        self.assertAlmostEqual(res["peers"]["p75"], 0.85, places=4)
+        self.assertAlmostEqual(res["scenarios"]["bear"]["target_price"], 38.5125, places=4)
+        self.assertAlmostEqual(res["scenarios"]["neutral"]["target_price"], 41.08, places=4)
+        self.assertAlmostEqual(res["scenarios"]["bull"]["target_price"], 43.6475, places=4)
+        self.assertAlmostEqual(res["scenarios"]["bear"]["upside"], -0.0371875, places=5)
+        self.assertAlmostEqual(res["scenarios"]["neutral"]["upside"], 0.027, places=5)
+        self.assertAlmostEqual(res["scenarios"]["bull"]["upside"], 0.0911875, places=5)
+
+    def test_cross_year_bridge_roll_forward(self):
+        inputs, _, forecast = _synthetic_inputs_and_forecast()
+        forecast["starting_point"]["fiscal_year"] = 2025
+        forecast["starting_point"]["period_label"] = "2025Q3"
+        forecast["starting_point"]["common_equity_yi"] = tagged_value(9500.0, "actual")
+        forecast["starting_point"]["ytd_common_profit_yi"] = tagged_value(700.0, "actual")
+        forecast["bridge_year_forecast"] = {
+            "model_common_net_profit_yi": tagged_value(950.0, "derived"),
+            "common_dividends_yi": tagged_value(0.0, "estimated"),
+            "common_oci_yi": tagged_value(0.0, "estimated"),
+            "other_equity_changes_yi": tagged_value(0.0, "estimated"),
+            "ending_common_shares_m": tagged_value(20000.0, "estimated"),
+        }
+        res = calculate_pb(inputs, forecast)
+        # 2025 ending = 9500 + (950 - 700) = 9750
+        self.assertAlmostEqual(res["bridge_year"]["ending_common_equity_yi"], 9750.0, places=4)
+        # 2026 full year = 9750 + 1000 - 40 + 20 - 10 = 10720
+        self.assertAlmostEqual(res["yearly_results"][0]["ending_common_equity_yi"], 10720.0, places=4)
+
+    def test_peer_fiscal_year_mismatch_and_negative_equity(self):
+        inputs, _, forecast = _synthetic_inputs_and_forecast()
+        # 让一家同业财年错位，一家同业 BVPS 为负 -> 核心池只剩 1 家 (<3)，应降级为 actual_only
+        forecast["peers"][0]["target_fiscal_year"] = 2027
+        forecast["peers"][1]["forward_bvps"] = -5.0
+        res = calculate_pb(inputs, forecast)
+        self.assertEqual(res["valuation_status"], "actual_only")
+        self.assertEqual(res["peers"]["core_count"], 1)
+        self.assertIsNotNone(res["actual"]["actual_pb"])
+        self.assertIsNone(res["summary"]["target_price"])
+        self.assertIn("错位", res["peers"]["candidates"][0]["exclusion_reason"])
+
+    def test_override_multiple_preserves_percentile_spread(self):
+        inputs, _, forecast = _synthetic_inputs_and_forecast()
+        forecast["target_pb_override"] = {"value": 1.0, "basis": "高ROE溢价", "event_refs": ["EVT-001"]}
+        res = calculate_pb(inputs, forecast)
+        self.assertAlmostEqual(res["scenarios"]["neutral"]["target_pb"], 1.0, places=4)
+        self.assertAlmostEqual(res["scenarios"]["bear"]["target_pb"], 1.0 * (0.75 / 0.80), places=4)
+        self.assertAlmostEqual(res["scenarios"]["bull"]["target_pb"], 1.0 * (0.85 / 0.80), places=4)
+
+    def test_missing_required_assumption_triggers_actual_only(self):
+        inputs, _, forecast = _synthetic_inputs_and_forecast()
+        forecast["yearly_forecast"]["2026"]["common_dividends_yi"] = tagged_value(None, "missing")
+        res = calculate_pb(inputs, forecast)
+        self.assertEqual(res["valuation_status"], "actual_only")
+        self.assertIsNone(res["yearly_results"][0]["bvps"])
+        self.assertIsNone(res["summary"]["target_price"])
+        self.assertAlmostEqual(res["actual"]["actual_pb"], 0.80, places=4)
+
+
+class PbNormalizationAndRoutingTests(unittest.TestCase):
+    def test_other_equity_instruments_deducted_but_asset_investment_kept(self):
+        # 招行 2026Q3 真实口径对照：归母权益 13819.86，权益端其他权益工具 1999.89 -> 普通股权益 11819.97
+        merged = {
+            "report_date": "2026-09-30",
+            "publish_date": "2026-10-30",
+            "indicators": {
+                "归属于母公司所有者权益合计": {"name": "归属于母公司所有者权益合计", "raw": 13819.86e8, "source": "BS"},
+                "其他权益工具": {"name": "其他权益工具", "raw": 1999.89e8, "source": "BS"},
+                "实收资本(或股本)": {"name": "实收资本(或股本)", "raw": 252.20e8, "source": "BS"},
+                "每股净资产": {"name": "每股净资产", "raw": 46.87, "source": "indicators"},
+                "__asset__其他权益工具投资": {"name": "其他权益工具投资", "raw": 500.0e8, "source": "BS"},
+            },
+        }
+        norm = normalize_period_common_equity(
+            report_date="2026-09-30", period_label="2026Q3", merged_record=merged
+        )
+        self.assertAlmostEqual(norm["common_equity_yi"], 11819.97, places=2)
+        self.assertAlmostEqual(norm["recomputed_bvps"], 46.8674, places=3)
+        self.assertAlmostEqual(norm["common_bvps"], 46.87, places=2)
+        self.assertTrue(norm["has_asset_other_equity_investment"])
+
+    def test_profit_forecast_respects_valuation_date_cutoff_and_dedup(self):
+        raw = {
+            "data": [
+                {"stockCode": "600036", "institutionName": "甲券商", "reportDate": "2026-10-01", "fiscalYear": "2026", "parentNetProfit": 1500e8},
+                {"stockCode": "600036", "institutionName": "甲券商", "reportDate": "2026-11-15", "fiscalYear": "2026", "parentNetProfit": 1550e8},
+                {"stockCode": "600036", "institutionName": "乙券商", "reportDate": "2026-12-20", "fiscalYear": "2026", "parentNetProfit": 9999e8},
+            ]
+        }
+        parsed = parse_profit_forecast_records(raw, "600036", [2026], "2026-12-15")
+        self.assertEqual(parsed["2026"]["institution_count"], 1)
+        self.assertAlmostEqual(parsed["2026"]["parent_net_profit_median_yi"], 1550.0, places=2)
+
+    def test_routing_classification_rules(self):
+        bank = classify_from_detail_row(
+            {"standardized_info": {"stockFullCode": "600036.SH", "stockShortName": "招商银行"},
+             "industry_concepts": {"sw_level1": "银行", "sw_level2": "股份制银行"}},
+            ticker="600036.SH", company="招商银行",
+        )
+        self.assertEqual((bank["workflow"], bank["industry"]["subsector"]), ("pb", "joint_stock_bank"))
+
+        life = classify_from_detail_row(
+            {"standardized_info": {"stockFullCode": "601628.SH", "stockShortName": "中国人寿"},
+             "industry_concepts": {"sw_level1": "非银金融", "sw_level2": "保险"}},
+            ticker="601628.SH", company="中国人寿",
+        )
+        self.assertEqual((life["workflow"], life["industry"]["subsector"]), ("pb", "life_insurance"))
+
+        pingan = classify_from_detail_row(
+            {"standardized_info": {"stockFullCode": "601318.SH", "stockShortName": "中国平安"},
+             "industry_concepts": {"sw_level1": "非银金融", "sw_level2": "保险"}},
+            ticker="601318.SH", company="中国平安",
+        )
+        self.assertEqual((pingan["workflow"], pingan["industry"]["subsector"]), ("pb", "comprehensive_insurance"))
+
+        broker = classify_from_detail_row(
+            {"standardized_info": {"stockFullCode": "600030.SH", "stockShortName": "中信证券"},
+             "industry_concepts": {"sw_level1": "非银金融", "sw_level2": "证券"}},
+            ticker="600030.SH", company="中信证券",
+        )
+        self.assertEqual((broker["workflow"], broker["industry"]["subsector"]), ("pb", "broker"))
+
+        ambiguous = classify_from_detail_row(
+            {"standardized_info": {"stockFullCode": "600001.SH", "stockShortName": "某金控"},
+             "industry_concepts": {"sw_level1": "非银金融", "sw_level2": "多元金融"}},
+            ticker="600001.SH", company="某金控",
+        )
+        self.assertEqual(ambiguous["workflow"], "pending")
+        self.assertIsNotNone(ambiguous["industry"]["classification_gap"])
+
+        luxshare = classify_from_detail_row(
+            {"standardized_info": {"stockFullCode": "002475.SZ", "stockShortName": "立讯精密"},
+             "industry_concepts": {"sw_level1": "电子", "sw_level2": "消费电子"}},
+            ticker="002475.SZ", company="立讯精密",
+        )
+        self.assertEqual(luxshare["workflow"], "pe")
+
+        hk = classify_security("00700.HK", "腾讯控股")
+        self.assertEqual(hk["workflow"], "pe")
+
+
+class PbWorkbookAndWorkflowTests(unittest.TestCase):
+    def test_workbook_build_certify_recalc_and_edit_propagation(self):
+        inputs, research, forecast = _synthetic_inputs_and_forecast()
+        forecast["yearly_forecast"]["2026"]["common_dividends_yi"]["basis"] = "已核对分红公告及其权益确认期间。" * 5
+        results = calculate_pb(inputs, forecast)
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            dump_json(run_dir / "pb_inputs.json", inputs)
+            dump_json(run_dir / "pb_research.json", research)
+            dump_json(run_dir / "pb_forecast.json", forecast)
+            dump_json(run_dir / "pb_results.json", results)
+
+            wb_path = build_pb_workbook(run_dir)
+            report = certify_pb_workbook(run_dir, wb_path)
+            self.assertTrue(report["pass"], report["calc_fails"])
+            self.assertEqual(report["calc_fails"], [])
+            self.assertEqual(report["format_fails"], [])
+
+            # 验证 1：修改权益预测蓝色输入（将 2026E 股利从 40 改为 240），重算后 BVPS、目标价与总结同步变化
+            wb = load_workbook(wb_path, data_only=False)
+            self.assertEqual(wb.sheetnames, PB_SHEET_ORDER)
+            ws_eq = wb["权益预测"]
+            div_row = next(r for r in range(1, ws_eq.max_row + 1) if ws_eq.cell(r, 1).value == "减：区间普通股现金股利（亿元）")
+            self.assertTrue(ws_eq[f"H{div_row}"].alignment.wrap_text)
+            self.assertGreater(ws_eq.row_dimensions[div_row].height, 18)
+            ws_eq[f"E{div_row}"] = 240.0
+            ev = _ExcelEvaluator(wb)
+            bvps_row = next(r for r in range(1, ws_eq.max_row + 1) if ws_eq.cell(r, 1).value == "普通股BVPS（元/股）")
+            # 新期末权益 = 10070 -> BVPS = 50.35 -> 中性目标价 = 0.80 * 50.35 = 40.28
+            self.assertAlmostEqual(ev.eval_cell("权益预测", f"E{bvps_row}"), 50.35, places=4)
+            ws_sum = wb["总结"]
+            self.assertEqual(tuple(dim.width for dim in ws_sum.column_dimensions.values()),
+                             (28, 12, 12, 12, 12, 3, 20, 10, 10, 10, 10))
+            self.assertEqual(ws_sum["A1"].alignment.horizontal, "center")
+            self.assertIsNone(ws_sum["B8"].border.bottom.style)
+            tp_row = next(r for r in range(1, ws_sum.max_row + 1) if ws_sum.cell(r, 3).value == "中性目标价（元）")
+            self.assertAlmostEqual(ev.eval_cell("总结", f"E{tp_row}"), 40.28, places=4)
+
+            # 验证 2：删除必需假设（设为 "-"），目标价变为 "-" 而当期 P/B 仍保持 0.80
+            ws_eq[f"E{div_row}"] = "-"
+            ev2 = _ExcelEvaluator(wb)
+            self.assertEqual(ev2.eval_cell("权益预测", f"E{bvps_row}"), "-")
+            self.assertEqual(ev2.eval_cell("总结", f"E{tp_row}"), "-")
+            pb_row = next(r for r in range(1, ws_sum.max_row + 1) if ws_sum.cell(r, 1).value == "当期普通股P/B")
+            self.assertAlmostEqual(ev2.eval_cell("总结", f"B{pb_row}"), 0.80, places=4)
+
+    def test_rebuild_only_and_batch_verified_result(self):
+        inputs, research, forecast = _synthetic_inputs_and_forecast()
+        with tempfile.TemporaryDirectory() as tmp:
+            batch_dir = Path(tmp).resolve()
+            run_dir = batch_dir / "runs" / "600036.SH"
+            run_dir.mkdir(parents=True)
+            dump_json(run_dir / "route_evidence.json", {"workflow": "pb"})
+            dump_json(run_dir / "pb_inputs.json", inputs)
+            dump_json(run_dir / "pb_research.json", research)
+            dump_json(run_dir / "pb_forecast.json", forecast)
+            state = new_state("test_pb", ticker="600036.SH", company="合成银行", dcf_enabled=False, workflow="pb")
+            state["completed"] = ["route", "collect", "research", "forecast"]
+            save_state(run_dir, state)
+
+            # 首次本地 rebuild-only
+            rc = run_pb(run_dir, state, rebuild_only=True)
+            self.assertEqual(rc, 0)
+            res = verified_result(batch_dir, run_dir, "600036.SH")
+            self.assertEqual(res["status"], "success")
+            self.assertEqual(res["method"], "pb")
+            self.assertEqual(res["valuation_status"], "forward_valued")
+
+            # 删除必要预测假设后再次 rebuild-only -> batch 应识别为 insufficient_data
+            forecast["yearly_forecast"]["2026"]["common_dividends_yi"] = tagged_value(None, "missing")
+            dump_json(run_dir / "pb_forecast.json", forecast)
+            rc2 = run_pb(run_dir, load_state(run_dir), rebuild_only=True)
+            self.assertEqual(rc2, 0)
+            res2 = verified_result(batch_dir, run_dir, "600036.SH")
+            self.assertEqual(res2["status"], "insufficient_data")
+            self.assertEqual(res2["valuation_status"], "actual_only")
+            self.assertEqual(res2["rating"], "")
+
+    def test_pb_workflow_never_imports_pe_or_dcf_modules(self):
+        """解耦红线验收：在干净子进程运行 P/B 全量计算/出表/验表，严禁导入 PE/DCF/旧工作簿。"""
+        code = """
+import sys
+import valuation.cli
+import valuation.pb.workflow
+import valuation.pb.workbook
+import valuation.pb.calculate
+import valuation.pb.financials
+import valuation.pb.research
+import valuation.pb.forecast
+import valuation.pb.report
+
+forbidden = (
+    "valuation.pipeline",
+    "valuation.workbook",
+    "valuation.dcf",
+    "valuation.segment_split",
+    "valuation.segment_research",
+    "valuation.operating_cost",
+    "valuation.peer_valuation",
+    "valuation.research_dossier",
+    "valuation.shared.operating",
+)
+loaded = [m for m in sys.modules if any(m == f or m.startswith(f + ".") for f in forbidden)]
+assert not loaded, f"P/B 意外导入了旧流程模块: {loaded}"
+print("ISOLATION_OK")
+"""
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertIn("ISOLATION_OK", proc.stdout)
+
+    def test_cli_rejects_pe_options_for_pb_method(self):
+        proc = subprocess.run(
+            [sys.executable, "-m", "valuation", "--ticker", "600036.SH", "--name", "招商银行", "--method", "pb", "--pe-only"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("不支持", proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

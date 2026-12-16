@@ -25,8 +25,11 @@ def new_state(
     ticker: str,
     company: str,
     dcf_enabled: bool = True,
+    workflow: str | None = None,
+    industry: dict[str, Any] | None = None,
+    route_evidence: str | None = None,
 ) -> dict[str, Any]:
-    return {
+    state: dict[str, Any] = {
         "run_id": run_id,
         "ticker": ticker,
         "company": company,
@@ -38,3 +41,10 @@ def new_state(
         "workbook": None,
         "dossier": None,
     }
+    if workflow is not None:
+        state["workflow"] = workflow
+    if industry is not None:
+        state["industry"] = industry
+    if route_evidence is not None:
+        state["route_evidence"] = route_evidence
+    return state
