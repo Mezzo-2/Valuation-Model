@@ -6,7 +6,7 @@ from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.messages import ModelResponse, RetryPromptPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 
-from valuation.operating_cost.cost_agent import CostDeps, compile_cost, cost_agent
+from valuation.forecast.corporate.operating_cost.cost_agent import CostDeps, compile_cost, cost_agent
 
 
 def deps(search):

@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import unittest
 
-from valuation.research_dossier.snapshot import _segment_roll
-from valuation.segment_research.methods import formula_errors, roll_segment
-from valuation.segment_research.schema import as_growth_rate, require_forecast, validate_forecast
-from valuation.segment_split.hist_agent import (
+from valuation.report.research_dossier.snapshot import _segment_roll
+from valuation.research.segment_research.methods import formula_errors, roll_segment
+from valuation.research.segment_research.schema import as_growth_rate, require_forecast, validate_forecast
+from valuation.research.segment_split.hist_agent import (
     Calculation,
     HistCell,
     HistFill,
@@ -15,17 +15,17 @@ from valuation.segment_split.hist_agent import (
     _note_tag,
     hist_errors,
 )
-from valuation.segment_split.schema import t_recon
-from valuation.segment_split.split_plan import (
+from valuation.research.contracts import t_recon
+from valuation.research.segment_split.split_plan import (
     is_residual_name,
     normalize_split_plan,
     plug_parent_residuals,
     validate_split_plan,
 )
-from valuation.workbook.adapt import adapt_split
-from valuation.workbook.certify import formula_row_labels, hist_recon_errors
-from valuation.workbook.anchors import find_row_in_group
-from valuation.workbook.tree import build_split_groups, top_level_revenue_labels
+from valuation.methods.corporate_spec import adapt_split
+from valuation.report.workbook.certify import formula_row_labels, hist_recon_errors
+from valuation.report.workbook.anchors import find_row_in_group
+from valuation.report.workbook.tree import build_split_groups, top_level_revenue_labels
 
 
 class ResidualNameTests(unittest.TestCase):

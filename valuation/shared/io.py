@@ -12,6 +12,24 @@ OUTPUT_DIR = PROJECT_ROOT / "output"
 BATCH_OUTPUT_DIR = OUTPUT_DIR / "valuation-tests"
 
 
+def find_run_in_output(token: str, output_dir: Path, batch_output_dir: Path) -> Path:
+    direct = output_dir / token
+    if (direct / "run_state.json").exists():
+        return direct
+    matches = sorted(
+        path.parent
+        for path in output_dir.rglob("run_state.json")
+        if token == path.parent.name
+        or (token in path.parent.name and not path.is_relative_to(batch_output_dir))
+    )
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        raise SystemExit(f"找不到建模目录: {token}")
+    names = ", ".join(path.name for path in matches)
+    raise SystemExit(f"建模目录不唯一: {token} -> {names}")
+
+
 def dump_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{uuid4().hex}.tmp")

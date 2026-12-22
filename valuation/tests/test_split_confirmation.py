@@ -8,16 +8,16 @@ from unittest.mock import Mock
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 
-from valuation.segment_split.schema import SchemaError
-from valuation.segment_split.split_agent import (
-    CaliberDraft,
-    CaliberRow,
+from valuation.research.contracts import SchemaError
+from valuation.research.segment_split.split_agent import (
+    SplitPlan,
+    SegmentPick,
     SplitAgentDeps,
     compile_split_plan,
     query_errors,
     run_revenue_split,
 )
-from valuation.segment_split.split_plan import validate_split_plan
+from valuation.research.segment_split.split_plan import validate_split_plan
 
 
 def make_deps(**overrides) -> SplitAgentDeps:
@@ -76,14 +76,14 @@ class SplitConfirmationTests(unittest.TestCase):
     def test_confirmed_parent_and_leaf_names_are_preserved(self):
         deps = make_deps(
             official_names=["增值服务", "营销服务"],
-            draft=CaliberDraft(
+            draft=SplitPlan(
                 caliber="drilled",
                 official_parents=["增值服务", "营销服务"],
                 segments=[
-                    CaliberRow(name="网络游戏", parent="增值服务"),
-                    CaliberRow(name="社交网络", parent="增值服务"),
-                    CaliberRow(name="营销服务", parent="营销服务"),
-                    CaliberRow(name="其他"),
+                    SegmentPick(name="网络游戏", parent="增值服务"),
+                    SegmentPick(name="社交网络", parent="增值服务"),
+                    SegmentPick(name="营销服务", parent="营销服务"),
+                    SegmentPick(name="其他"),
                 ],
             ),
             hits=[{"snippet": "网络游戏、社交网络"}],
@@ -110,9 +110,9 @@ class SplitConfirmationTests(unittest.TestCase):
                     self.assertTrue(any("不能只有其他" in error for error in errors))
 
     def test_direct_plan_still_requires_sources_for_named_businesses(self):
-        deps = make_deps(draft=CaliberDraft(
+        deps = make_deps(draft=SplitPlan(
             caliber="official",
-            segments=[CaliberRow(name="凭空业务"), CaliberRow(name="其他")],
+            segments=[SegmentPick(name="凭空业务"), SegmentPick(name="其他")],
         ))
 
         with self.assertRaisesRegex(SchemaError, "切片里没有出现"):
@@ -125,13 +125,13 @@ class SplitConfirmationTests(unittest.TestCase):
     def test_source_terms_allow_synonym_consolidation_and_query_allows_forecast_terms(self):
         deps = make_deps(
             official_names=["增值服务"],
-            draft=CaliberDraft(
+            draft=SplitPlan(
                 caliber="drilled",
                 official_parents=["增值服务"],
                 segments=[
-                    CaliberRow(name="国内及海外游戏", parent="增值服务", source_terms=["本土市场游戏", "国际市场游戏"]),
-                    CaliberRow(name="社交网络", parent="增值服务"),
-                    CaliberRow(name="其他"),
+                    SegmentPick(name="国内及海外游戏", parent="增值服务", source_terms=["本土市场游戏", "国际市场游戏"]),
+                    SegmentPick(name="社交网络", parent="增值服务"),
+                    SegmentPick(name="其他"),
                 ],
             ),
             hits=[{"snippet": "本土市场游戏收入增长，国际市场游戏及社交网络稳健"}],

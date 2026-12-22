@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from valuation.shared.io import dump_json, load_json
+from valuation.shared.io import dump_json, load_json, logs_dir, safe_segment_filename
 
 
 STATE_NAME = "run_state.json"
@@ -25,7 +25,7 @@ def new_state(
     ticker: str,
     company: str,
     dcf_enabled: bool = True,
-    workflow: str | None = None,
+    business_type: str | None = None,
     industry: dict[str, Any] | None = None,
     route_evidence: str | None = None,
 ) -> dict[str, Any]:
@@ -41,10 +41,43 @@ def new_state(
         "workbook": None,
         "dossier": None,
     }
-    if workflow is not None:
-        state["workflow"] = workflow
+    if business_type is not None:
+        state["business_type"] = business_type
     if industry is not None:
         state["industry"] = industry
     if route_evidence is not None:
         state["route_evidence"] = route_evidence
     return state
+
+
+def save_failure(run_dir: Path, state: dict, exc: BaseException) -> None:
+    stage = state["current_stage"]
+    segment = state.get("current_segment")
+    failure = {"stage": stage, "segment": segment, "type": type(exc).__name__,
+               "error": str(exc), "recovery_stage": stage}
+    if isinstance(exc, StageProcessError):
+        failure["details"] = exc.details
+    if isinstance(exc, CertificationFailure):
+        failure["details"] = exc.errors
+    state["status"] = "interrupted" if isinstance(exc, KeyboardInterrupt) else "failed"
+    state["failure"] = failure
+    if stage == "certify":
+        state.setdefault("gates", {})["certify"] = "FAIL"
+    save_state(run_dir, state)
+    root = logs_dir(run_dir) / "repair" / stage
+    if segment:
+        root /= safe_segment_filename(segment)
+    dump_json(root / "stage_failure.json", failure)
+
+
+class CertificationFailure(SystemExit):
+    def __init__(self, errors: list[str]):
+        super().__init__(2)
+        self.errors = errors
+
+
+class StageProcessError(SystemExit):
+    def __init__(self, stage: str, returncode: int, details: list[str]):
+        super().__init__(f"{stage} failed with {returncode}")
+        self.returncode = returncode
+        self.details = details

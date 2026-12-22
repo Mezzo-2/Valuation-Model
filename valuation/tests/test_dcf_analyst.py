@@ -8,10 +8,10 @@ from unittest.mock import Mock, patch
 from pydantic_ai.messages import ModelResponse, ToolCallPart, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 
-from valuation.dcf.assumptions import DcfDeps, search_capex, read_source, propose, _searcher, _source_errors
-from valuation.dcf.calculate import calculate_dcf
-from valuation.dcf.fetch import historical_cashflow
-from valuation.dcf.write import run_dcf
+from valuation.methods.dcf.assumptions import DcfDeps, search_capex, read_source, propose, _searcher, _source_errors
+from valuation.methods.dcf.calculate import calculate_dcf
+from valuation.methods.dcf.fetch import historical_cashflow
+from valuation.methods.dcf.write import run_dcf
 from valuation.shared.io import dump_json, load_json
 from valuation.tests.test_dcf import case
 
@@ -52,7 +52,7 @@ class DcfAnalystTests(unittest.TestCase):
             draft['cashflow']={p:{**v,'capex_ratio':.07} for p,v in inputs['cashflow'].items()}
             draft.update(capex_note='按投入计划预测三年Capex，稳态沿用正常化比例。',capex_sources=['capex_1:1'])
             return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name,draft)])
-        with TemporaryDirectory() as tmp, patch('valuation.dcf.assumptions._searcher',return_value=search):
+        with TemporaryDirectory() as tmp, patch('valuation.methods.dcf.assumptions._searcher',return_value=search):
             collected = {'currency':spec['facts']['currency'], 'financial_records':[
                 dict(period='2025Q4',name='折旧与摊销',amount_yi=4),
                 dict(period='2025Q4',name='购建固定资产等支付现金',amount_yi=6)]}
@@ -159,7 +159,7 @@ class DcfAnalystTests(unittest.TestCase):
             dict(name='利息支出', amount_yi=1, report_date='2024-09-27', publish_date='2024-11-30'),
             dict(name='债务合计', amount_yi=100, report_date='2025-09-27', publish_date='2025-11-30'),
         ]
-        with TemporaryDirectory() as tmp, patch('valuation.workbook.load_json.load_spec', return_value=spec):
+        with TemporaryDirectory() as tmp, patch('valuation.methods.corporate_spec.load_spec', return_value=spec):
             run = Path(tmp)
             path = run / 'dcf_inputs.json'
             dump_json(path, inputs)

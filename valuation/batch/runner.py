@@ -26,6 +26,7 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 RESULT_FIELDS = (
     "ticker", "name", "method", "status", "valuation_status", "rating", "upside_pct", "stage", "error",
     "elapsed_seconds", "total_elapsed_seconds", "dcf_status", "run_id", "workbook", "log",
+    "industry", "purpose",
 )
 
 
@@ -91,7 +92,7 @@ def write_results(batch_dir: Path, cases: list[dict], latest: dict) -> None:
         for case in cases:
             entry = latest.get(case["ticker"], {**case, "status": "pending"})
             upside = entry.get("upside")
-            writer.writerow({**entry, "upside_pct": f"{upside:.2%}" if upside is not None else ""})
+            writer.writerow({**case, **entry, "upside_pct": f"{upside:.2%}" if upside is not None else ""})
     temporary.replace(path)
 
 
@@ -148,7 +149,7 @@ def verified_result(batch_dir: Path, run_dir: Path, ticker: str) -> dict:
         if not artifact.is_file() or artifact.stat().st_size == 0:
             raise ValueError(f"缺少有效产物 {artifact.name}")
     snapshot = load_json(run_dir / "snapshot.json")
-    if state.get("workflow") == "pb" or snapshot.get("workflow") == "pb":
+    if state.get("business_type") == "financial" or snapshot.get("method") == "pb":
         if snapshot.get("ticker") != ticker:
             raise ValueError("P/B 估值快照股票代码不匹配")
         v_status = snapshot.get("valuation_status") or "insufficient_data"
@@ -175,6 +176,17 @@ def verified_result(batch_dir: Path, run_dir: Path, ticker: str) -> dict:
             "data_warnings": certify.get("data_warnings", []),
         }
 
+    if snapshot.get("valuation_status") == "insufficient_data":
+        if snapshot.get("ticker") != ticker:
+            raise ValueError("估值快照股票代码不匹配")
+        return {
+            "method": "pe", "status": "insufficient_data", "valuation_status": "insufficient_data",
+            "stage": "certify", "rating": "", "upside": None,
+            "error": "；".join(snapshot.get("missing_items", [])),
+            "workbook": str(workbook.relative_to(batch_dir)), "dcf_status": "not_applicable",
+            "dcf_gaps": [], "format_warnings": certify.get("format_fails", []),
+            "data_warnings": certify.get("data_warnings", []),
+        }
     rating, upside = snapshot["valuation"]["rating"], snapshot["valuation"]["upside"]
     if snapshot.get("ticker") != ticker or rating not in ("买入", "观察"):
         raise ValueError("估值快照缺少有效评级或股票代码不匹配")

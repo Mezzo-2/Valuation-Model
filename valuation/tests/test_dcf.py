@@ -7,17 +7,17 @@ from unittest.mock import patch
 
 from openpyxl import load_workbook
 
-from valuation.dcf.calculate import calculate_dcf, normalized_fcff
-from valuation.dcf.certify import certify_dcf
-from valuation.dcf.workbook import result_address, result_ref, sensitivity_center, wacc_address
-from valuation.dcf.fetch import beta_from_prices, financial_records, parse_risk_free
-from valuation.research_dossier.snapshot import snapshot_from_spec
-from valuation.shared.operating import operating_from_spec
+from valuation.methods.dcf.calculate import calculate_dcf, normalized_fcff
+from valuation.report.workbook.dcf_certify import certify_dcf
+from valuation.report.workbook.dcf_workbook import result_address, result_ref, sensitivity_center, wacc_address
+from valuation.methods.dcf.fetch import beta_from_prices, financial_records, parse_risk_free
+from valuation.report.research_dossier.snapshot import snapshot_from_spec
+from valuation.forecast.corporate.operating import operating_from_spec
 from valuation.tests.test_foreign_financials import integration_spec
-from valuation.workbook.build import build_workbook, SHEET_ORDER
+from valuation.report.workbook.build import build_workbook, SHEET_ORDER
 from valuation.shared.io import dump_json, load_json
 from valuation.shared.state import new_state
-from valuation.workbook.anchors import find_label_position
+from valuation.report.workbook.anchors import find_label_position
 
 
 def case():
@@ -206,7 +206,7 @@ class DcfWorkbookTests(unittest.TestCase):
         inputs['historical_cashflow'] = {spec['facts']['hist_periods'][-1]: {'da': 4, 'capex': 0}}
         spec['dcf_inputs'] = inputs
         spec['dcf'] = calculate_dcf(spec, inputs)
-        with tempfile.TemporaryDirectory() as tmp, patch('valuation.workbook.build.load_spec',return_value=spec):
+        with tempfile.TemporaryDirectory() as tmp, patch('valuation.report.workbook.build.load_spec',return_value=spec):
             wb = load_workbook(build_workbook(Path(tmp)))
             fs, d = wb['历史财务数据'], wb['DCF估值']
             da_row, col = find_label_position(fs, 'D&A')
@@ -226,7 +226,7 @@ class DcfWorkbookTests(unittest.TestCase):
         inputs['evidence']['bridge.debt'] = {'kind': 'fallback', 'rationale': '按历史年度借款余额估算'}
         spec['dcf_inputs'] = inputs
         spec['dcf'] = calculate_dcf(spec,inputs)
-        with tempfile.TemporaryDirectory() as tmp, patch('valuation.workbook.build.load_spec',return_value=spec):
+        with tempfile.TemporaryDirectory() as tmp, patch('valuation.report.workbook.build.load_spec',return_value=spec):
             path = build_workbook(Path(tmp)); wb = load_workbook(path)
             self.assertEqual(wb.sheetnames,SHEET_ORDER[:-1]+['DCF估值',SHEET_ORDER[-1]])
             self.assertEqual(certify_dcf(wb,spec),[])
@@ -257,7 +257,7 @@ class DcfWorkbookTests(unittest.TestCase):
 
     def test_old_pe_model_stays_seven_sheets(self):
         spec, inputs = case()
-        with tempfile.TemporaryDirectory() as tmp, patch('valuation.workbook.build.load_spec',return_value=spec):
+        with tempfile.TemporaryDirectory() as tmp, patch('valuation.report.workbook.build.load_spec',return_value=spec):
             self.assertEqual(load_workbook(build_workbook(Path(tmp))).sheetnames,SHEET_ORDER)
             spec['dcf_inputs'] = {**inputs,'enabled':False}
             spec['dcf'] = calculate_dcf(spec,spec['dcf_inputs'])
@@ -267,14 +267,14 @@ class DcfWorkbookTests(unittest.TestCase):
 
 class DcfResumeTests(unittest.TestCase):
     def test_enabling_old_task_preserves_upstream_work_and_invalidates_outputs(self):
-        from valuation.pipeline import main
+        from valuation.cli import main
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             state = new_state('old',ticker='002230',company='科大讯飞')
             state.pop('dcf_enabled')
             state['completed'] = ['historical_financials','segment_split','peer_valuation','research_dossier','build','certify']
             dump_json(root/'run_state.json',state)
-            with patch('valuation.pipeline._find_run',return_value=root), patch('valuation.pipeline._advance',return_value=0):
+            with patch('valuation.cli._find_run',return_value=root), patch('valuation.workflow._advance',return_value=0):
                 main(['--resume','old','--with-dcf'])
             saved = load_json(root/'run_state.json')
             self.assertTrue(saved['dcf_enabled'])

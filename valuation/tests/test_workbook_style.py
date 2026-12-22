@@ -5,9 +5,9 @@ import unittest
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, PatternFill
 
-from valuation.workbook.anchors import cell_ref, find_row_by_label
-from valuation.workbook.build import _cost
-from valuation.workbook.styles import (
+from valuation.report.workbook.anchors import cell_ref, find_row_by_label
+from valuation.report.workbook.build import _cost
+from valuation.report.workbook.styles import (
     CROSS_GREEN,
     FORMULA_BLACK,
     GROUP,

@@ -6,15 +6,16 @@ from unittest.mock import patch
 
 from openpyxl import load_workbook
 
-from valuation.historical_financials.foreign import decode_financials
-from valuation.operating_cost.cost_agent import CostDraft
-from valuation.operating_cost.schema import require_cost
-from valuation.segment_split.schema import SchemaError
-from valuation.shared.markets import foreign_pnl, register_labels, snapshot_ordinary_shares
+from valuation.financial_data.foreign import decode_financials
+from valuation.forecast.corporate.operating_cost.cost_agent import CostDraft
+from valuation.forecast.corporate.operating_cost.schema import require_cost
+from valuation.research.contracts import SchemaError
+from valuation.report.workbook.market_config import register_labels
+from valuation.forecast.corporate.markets import foreign_pnl, snapshot_ordinary_shares
 from valuation.tests.test_foreign_financials import facts, cost, integration_spec, replies
-from valuation.workbook.anchors import find_row_by_label
-from valuation.workbook.build import build_workbook
-from valuation.workbook.certify import certify_workbook
+from valuation.report.workbook.anchors import find_row_by_label
+from valuation.report.workbook.build import build_workbook
+from valuation.report.workbook.certify import certify_workbook
 
 
 class MarketSimplificationTests(unittest.TestCase):
@@ -24,7 +25,7 @@ class MarketSimplificationTests(unittest.TestCase):
         for market in ["HK", "US"]:
             with self.subTest(market=market), tempfile.TemporaryDirectory() as directory:
                 spec = integration_spec(market)
-                with patch("valuation.workbook.build.load_spec", return_value=spec):
+                with patch("valuation.report.workbook.build.load_spec", return_value=spec):
                     path = build_workbook(Path(directory))
                 wb = load_workbook(path)
                 register_labels(wb, spec["facts"])
@@ -51,9 +52,9 @@ class MarketSimplificationTests(unittest.TestCase):
         spec = integration_spec("US")
         spec["facts"]["market"]["每交易单位普通股数"] = 8
         with tempfile.TemporaryDirectory() as directory:
-            with patch("valuation.workbook.build.load_spec", return_value=spec):
+            with patch("valuation.report.workbook.build.load_spec", return_value=spec):
                 path = build_workbook(Path(directory))
-            with patch("valuation.workbook.certify.load_spec", return_value=spec):
+            with patch("valuation.report.workbook.certify.load_spec", return_value=spec):
                 report = certify_workbook(Path(directory), path)
             self.assertEqual(report["fails"], [])
             wb = load_workbook(path)

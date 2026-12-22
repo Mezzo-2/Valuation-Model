@@ -4,7 +4,7 @@ import json
 import unittest
 from types import SimpleNamespace
 
-from valuation.segment_research.brief_agent import (
+from valuation.research.segment_research.brief_agent import (
     BriefDeps,
     format_brief_for_forecast,
     read_research_hit,

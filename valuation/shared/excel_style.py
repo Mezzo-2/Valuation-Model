@@ -1,6 +1,6 @@
 """与业务无关的通用 Excel 样式与低层写表能力。
 
-供 P/B 等独立估值工作簿直接复用，不导入 valuation.workbook，避免耦合旧 PE/DCF 编表器。
+供 P/B 等独立估值工作簿直接复用，不导入 valuation.report.workbook，避免耦合旧 PE/DCF 编表器。
 配色、字体、字号、行高与数字格式与项目既有工作簿保持一致。
 """
 
@@ -18,7 +18,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
-# 配色体系（与 valuation/workbook/styles.py 保持一致）
+# 配色体系（与 valuation/report/workbook/styles.py 保持一致）
 PAGE = "0E2744"
 SECTION = "2A4A70"
 GROUP = "C5D0DE"

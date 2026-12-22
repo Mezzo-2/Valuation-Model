@@ -3,16 +3,16 @@ from __future__ import annotations
 import unittest
 
 from valuation.comein.http import _sse_is_result
-from valuation.historical_financials.company_info import build_company_info, market_rows, profile_rows
-from valuation.historical_financials.fetch import _compact_balance, _compact_income, _fill_absent_cells, _require_income
-from valuation.operating_cost.schema import normalize_cost, validate_cost
-from valuation.peer_valuation.peer_agent import _coverage_gaps
-from valuation.peer_valuation.schema import normalize_comps, validate_comps
-from valuation.research_dossier.attribution import _is_stale, _parse_date, _split_houses
-from valuation.segment_research.methods import roll_segment
-from valuation.segment_research.schema import normalize_forecast
-from valuation.workbook.build import consensus_median_formula
-from valuation.workbook.certify import formula_is_dangerous, median_range_is_empty
+from valuation.financial_data.company_info import build_company_info, market_rows, profile_rows
+from valuation.financial_data.fetch import _compact_balance, _compact_income, _fill_absent_cells, _require_income
+from valuation.forecast.corporate.operating_cost.schema import normalize_cost, validate_cost
+from valuation.methods.pe.peer_valuation.peer_agent import _coverage_gaps
+from valuation.methods.pe.peer_valuation.schema import normalize_comps, validate_comps
+from valuation.report.research_dossier.attribution import _is_stale, _parse_date, _split_houses
+from valuation.research.segment_research.methods import roll_segment
+from valuation.research.segment_research.schema import normalize_forecast
+from valuation.report.workbook.build import consensus_median_formula
+from valuation.report.workbook.certify import formula_is_dangerous, median_range_is_empty
 
 
 class FetchPartialYearTests(unittest.TestCase):
@@ -20,18 +20,18 @@ class FetchPartialYearTests(unittest.TestCase):
         notes: dict[str, str] = {}
         block = {"投资收益": [10.0, None, 20.0]}
         _fill_absent_cells(block, frozenset({"投资收益"}), 3, notes)
-        self.assertEqual(block["投资收益"], [10.0, 0.0, 20.0])
+        self.assertEqual(block["投资收益"], [10.0, None, 20.0])
         self.assertIn("已有值保留", notes["投资收益"])
 
     def test_income_and_balance_compact(self):
         notes: dict[str, str] = {}
         income = {"投资收益": [10.0, None, 20.0], "营业收入": [1.0, 2.0, 3.0]}
         _compact_income(income, 3, notes)
-        self.assertEqual(income["投资收益"], [10.0, 0.0, 20.0])
+        self.assertEqual(income["投资收益"], [10.0, None, 20.0])
         notes = {}
         balance = {"短期借款": [10.0, None, 20.0]}
         _compact_balance(balance, 3, notes)
-        self.assertEqual(balance["短期借款"], [10.0, 0.0, 20.0])
+        self.assertEqual(balance["短期借款"], [10.0, None, 20.0])
 
     def test_require_income_derives_minority_from_net_minus_parent(self):
         notes: dict[str, str] = {}

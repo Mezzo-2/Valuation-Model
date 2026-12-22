@@ -3,11 +3,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from valuation.segment_split.schema import SchemaError, unsupported_zero_history, validate_split
-from valuation.segment_split.hist_agent import (
+from valuation.research.segment_split.schema import unsupported_zero_history, validate_split
+from valuation.research.contracts import SchemaError
+from valuation.research.segment_split.hist_agent import (
     Calculation, HistCell, HistFill, HistFillDeps, HistSeg, SourceDocument, compile_hist_fill, hist_errors, notes_from_draft,
 )
-from valuation.segment_split.split_plan import (
+from valuation.research.segment_split.split_plan import (
     annual_parent_rows, missing_parent_years, official_row_amount,
     plug_parent_residuals, resolve_unsupported_children,
 )
@@ -96,7 +97,7 @@ class UnsupportedSplitTests(unittest.TestCase):
                      calculation=Calculation(operation="difference", operands=["TOTAL", "SEG:业务甲", "SEG:业务乙"]))
             for y in self.years
         ]
-        with patch("valuation.segment_split.hist_agent.fill_agent.run_sync",
+        with patch("valuation.research.segment_split.hist_agent.fill_agent.run_sync",
                    side_effect=[SimpleNamespace(output=value, all_messages=lambda: []) for value in (draft, fixed)]) as generate:
             result = compile_hist_fill(deps, model=object())
         self.assertEqual(generate.call_count, 2)

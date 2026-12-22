@@ -8,15 +8,15 @@ from unittest.mock import Mock, patch
 
 from openpyxl import load_workbook
 
-from valuation.peer_valuation.fetch import (_candidate_query, _fill_one, _norm_ticker,
+from valuation.methods.pe.peer_valuation.fetch import (_candidate_query, _fill_one, _norm_ticker,
     fill_candidates, fetch_subject_consensus, parse_institution_estimates)
-from valuation.peer_valuation.schema import require_comps
-from valuation.shared.markets import validate_pe_basis
+from valuation.methods.pe.peer_valuation.schema import require_comps
+from valuation.forecast.corporate.markets import validate_pe_basis
 from valuation.tests.test_foreign_financials import facts, integration_spec
-from valuation.workbook.build import build_workbook
-from valuation.workbook.certify import certify_workbook
-from valuation.workbook.adapt import adapt_consensus
-from valuation.research_dossier.snapshot import snapshot_from_spec
+from valuation.report.workbook.build import build_workbook
+from valuation.report.workbook.certify import certify_workbook
+from valuation.methods.corporate_spec import adapt_consensus
+from valuation.report.research_dossier.snapshot import snapshot_from_spec
 from valuation.tests.test_valuation_fx import reply as fx_reply
 
 
@@ -81,8 +81,8 @@ class PeerMarketAdapterTests(unittest.TestCase):
         self.assertEqual(snapshot["valuation"]["pe_basis"],"2026E PE")
         self.assertNotIn("basis_warnings",snapshot["valuation"])
         with tempfile.TemporaryDirectory() as directory:
-            with patch("valuation.workbook.build.load_spec",return_value=spec):path=build_workbook(Path(directory))
-            with patch("valuation.workbook.certify.load_spec",return_value=spec):report=certify_workbook(Path(directory),path)
+            with patch("valuation.report.workbook.build.load_spec",return_value=spec):path=build_workbook(Path(directory))
+            with patch("valuation.report.workbook.certify.load_spec",return_value=spec):report=certify_workbook(Path(directory),path)
             self.assertEqual(report["calc_fails"],[])
             self.assertEqual(report["format_fails"],[])
             wb=load_workbook(path)
@@ -196,7 +196,7 @@ class LiveConsensusFxTests(unittest.TestCase):
     raw = ConsensusRevenueTests.raw
 
     def setUp(self):
-        for module in ("valuation.peer_valuation.fetch", "valuation.historical_financials.fx"):
+        for module in ("valuation.methods.pe.peer_valuation.fetch", "valuation.financial_data.fx"):
             patcher = patch(module + ".run_date", return_value=date(2026, 10, 28))
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -351,7 +351,7 @@ class LiveConsensusFxTests(unittest.TestCase):
             spec["consensus"] = adapt_consensus(cons, spec["facts"])
             snapshot = snapshot_from_spec(spec)
             self.assertEqual(snapshot["consensus"]["2026E"]["revenue"], 700)
-            with patch("valuation.workbook.build.load_spec", return_value=spec):
+            with patch("valuation.report.workbook.build.load_spec", return_value=spec):
                 path = build_workbook(Path(directory))
             wb = load_workbook(path)
             self.assertEqual([wb["相对估值预测"].cell(3, c).value for c in (3, 4, 5)], [700, 700, 700])

@@ -4,12 +4,12 @@ import unittest
 
 from openpyxl import Workbook
 
-from valuation.segment_split.hist_agent import (
+from valuation.research.segment_split.hist_agent import (
     Calculation, HistCell, HistFill, HistFillDeps, HistSeg, SourceDocument, hist_errors, notes_from_draft,
 )
-from valuation.segment_split.presentation import source_files
-from valuation.workbook.adapt import adapt_split
-from valuation.workbook.build import _split
+from valuation.research.segment_split.presentation import source_files
+from valuation.methods.corporate_spec import adapt_split
+from valuation.report.workbook.build import _split
 
 
 class SplitPresentationTests(unittest.TestCase):

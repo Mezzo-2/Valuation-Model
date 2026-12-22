@@ -8,16 +8,17 @@ from unittest.mock import patch
 
 from openpyxl import Workbook
 
-from valuation.historical_financials.company_info import MARKET_QUOTE_FIELDS, PCT_MARKET_KEYS
-from valuation.historical_financials.foreign import currency_of_unit, decode_financials, fetch_foreign, quantity, report_metadata
-from valuation.operating_cost.schema import require_cost
-from valuation.shared.markets import (expenses, foreign_pnl, label, market_of,
-    register_labels, valuation_factor, validate_pe_basis)
-from valuation.workbook.anchors import cell_ref, find_row_by_label, find_label_position
-from valuation.workbook.build import _hist as write_hist, _cost as write_cost, _pnl as write_pnl
-from valuation.workbook.build import _valuation, build_workbook
-from valuation.workbook.certify import certify_workbook
-from valuation.research_dossier.snapshot import snapshot_from_spec
+from valuation.financial_data.company_info import MARKET_QUOTE_FIELDS, PCT_MARKET_KEYS
+from valuation.financial_data.foreign import currency_of_unit, decode_financials, quantity, report_metadata
+from valuation.forecast.corporate.operating_cost.schema import require_cost
+from valuation.shared.markets import market_of
+from valuation.report.workbook.market_config import register_labels
+from valuation.forecast.corporate.markets import expenses, foreign_pnl, label, valuation_factor, validate_pe_basis
+from valuation.report.workbook.anchors import cell_ref, find_row_by_label, find_label_position
+from valuation.report.workbook.build import _hist as write_hist, _cost as write_cost, _pnl as write_pnl
+from valuation.report.workbook.build import _valuation, build_workbook
+from valuation.report.workbook.certify import certify_workbook
+from valuation.report.research_dossier.snapshot import snapshot_from_spec
 
 
 def replies(market="US"):
@@ -81,6 +82,9 @@ def integration_spec(market="US"):
                               for field in ["thesis", "outlook", "risks"]}}
 
 
+from valuation.financial_data.fetch import fetch_facts
+
+
 class ForeignFactsTests(unittest.TestCase):
     def test_market_snapshot_uses_matched_quote_and_keeps_zero_return(self):
         for market, ticker, currency in [('HK', 'hk01234', 'HKD'), ('US', 'usTEST', 'USD')]:
@@ -93,17 +97,19 @@ class ForeignFactsTests(unittest.TestCase):
                     'market_value': {'totalShare': 1000000000},
                     'period_change': {'pctChange': 0, 'period_return_1w': '2%', 'periodReturn1m': '-'},
                 }
-                with patch('valuation.historical_financials.foreign.ComeinClient') as client:
+                prices = {"data": [{"standardized_info": {"stockFullCode": "usOTHER"}}, quote]}
+                reports = {"data": [r for payload in replies(market) for r in payload["data"]]}
+                with patch("valuation.financial_data.validate.model_questions", return_value={}), patch(
+                    "valuation.financial_data.fetch.ComeinClient"
+                ) as client:
                     mcp = client.return_value.__enter__.return_value
-                    mcp.finance_search.side_effect = replies(market) * 2
-                    mcp.price_performance.return_value = {'data': [
-                        {'standardized_info': {'stockFullCode': 'usOTHER'}}, quote,
-                    ]}
-                    mcp.stock_details.return_value = {'data': [
-                        {'standardized_info': {'stock_full_code': ticker}},
-                    ]}
-                    result = fetch_foreign(Path(directory), ticker=ticker, company='样例')
-                mcp.price_performance.assert_called_once_with([ticker], include=list(MARKET_QUOTE_FIELDS))
+                    def response(tool, args):
+                        return {"pricePerformance": prices, "company_finance_search": reports,
+                                "get_stock_details": {}, "searchAnnouncementReport": []}[tool]
+                    mcp.call.side_effect = response
+                    result = fetch_facts(Path(directory), ticker=ticker, company='样例')
+                self.assertEqual(mcp.call.call_args_list[0].args[1],
+                                 {"queries": [ticker.lower()], "include": list(MARKET_QUOTE_FIELDS)})
                 self.assertIn('period_change', MARKET_QUOTE_FIELDS)
                 info = result['company_info']['market']
                 self.assertEqual(info['as_of'], result['market']['快照日期'])
@@ -283,7 +289,7 @@ class ForeignForecastTests(unittest.TestCase):
         validate_pe_basis(f,{"core":[{"name":"同业","pe_y1":10,"eps_scope":"SBCOC","forecast_period":"2026E"}]})
 
     def test_consensus_requires_scope_currency_and_ordinary_share_unit(self):
-        from valuation.peer_valuation.fetch import parse_institution_estimates
+        from valuation.methods.pe.peer_valuation.fetch import parse_institution_estimates
         f=facts()
         block={"standardizedInfo":{"currency":"USD", "epsScope":"SBCOC", "epsUnit":"USD/普通股"},
                "forecastList":[{"orgNameAbbr":"测试机构", "publishDate":"2026-10-20",
@@ -323,9 +329,9 @@ class ForeignWorkbookTests(unittest.TestCase):
         for market in ["HK", "US"]:
             with self.subTest(market=market), tempfile.TemporaryDirectory() as directory:
                 spec=integration_spec(market)
-                with patch("valuation.workbook.build.load_spec",return_value=spec):
+                with patch("valuation.report.workbook.build.load_spec",return_value=spec):
                     path=build_workbook(Path(directory))
-                with patch("valuation.workbook.certify.load_spec",return_value=spec):
+                with patch("valuation.report.workbook.certify.load_spec",return_value=spec):
                     report=certify_workbook(Path(directory),path)
                 self.assertEqual(report["calc_fails"],[])
                 self.assertEqual(report["format_fails"],[])

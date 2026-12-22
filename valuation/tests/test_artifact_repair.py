@@ -9,14 +9,15 @@ from unittest.mock import Mock, patch
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 
-from valuation import pipeline
-from valuation.operating_cost.cost_agent import run_live_cost
-from valuation.operating_cost.schema import FORECAST_KEYS
-from valuation.segment_research.brief_agent import _brief_input_version, run_live_brief
-from valuation.segment_research.forecast_agent import _forecast_input_version, run_live_forecast
-from valuation.segment_research.schema import require_forecast
-from valuation.segment_split.annual_repair import MAPPING_READY, mapping_proposal_path, propose_annual_mapping
-from valuation.segment_split.schema import REVENUE_SCOPE, SchemaError
+from valuation import corporate_stages as pipeline, workflow
+from valuation.forecast.corporate.operating_cost.cost_agent import run_live_cost
+from valuation.forecast.corporate.operating_cost.schema import FORECAST_KEYS
+from valuation.research.segment_research.brief_agent import _brief_input_version, run_live_brief
+from valuation.research.segment_research.forecast_agent import _forecast_input_version, run_live_forecast
+from valuation.research.segment_research.schema import require_forecast
+from valuation.research.segment_split.annual_repair import MAPPING_READY, mapping_proposal_path, propose_annual_mapping
+from valuation.research.segment_split.schema import REVENUE_SCOPE
+from valuation.research.contracts import SchemaError
 from valuation.shared.io import dump_json, load_json
 from valuation.shared.state import load_state, new_state, save_state
 
@@ -53,7 +54,7 @@ class ArtifactRepairTests(unittest.TestCase):
             return response(info, {"action": "repair", "target": "forecast",
                                    "reason": "补齐结构", "candidate": valid})
 
-        with patch("valuation.segment_research.forecast_agent.build_chat_model", return_value=FunctionModel(model)):
+        with patch("valuation.research.segment_research.forecast_agent.build_chat_model", return_value=FunctionModel(model)):
             result = run_live_forecast(self.root, "业务甲", {})
         self.assertEqual(calls, ["generate", "generate", "repair"])
         self.assertEqual(result["final_forecast"], valid["final_forecast"])
@@ -73,7 +74,7 @@ class ArtifactRepairTests(unittest.TestCase):
                 return value
             return response(info, value)
 
-        with patch("valuation.segment_research.forecast_agent.build_chat_model", return_value=FunctionModel(model)):
+        with patch("valuation.research.segment_research.forecast_agent.build_chat_model", return_value=FunctionModel(model)):
             result = run_live_forecast(self.root, "业务甲", {})
         self.assertEqual(result["final_forecast"], valid["final_forecast"])
         self.assertFalse((self.root / "logs/repair").exists())
@@ -94,8 +95,8 @@ class ArtifactRepairTests(unittest.TestCase):
             return response(info, {"action": "repair", "target": "research_brief", "reason": "整理排除理由",
                                    "candidate": candidate})
 
-        with patch("valuation.segment_research.brief_agent.ComeinClient"), patch(
-            "valuation.segment_research.brief_agent.build_chat_model", return_value=FunctionModel(model)
+        with patch("valuation.research.segment_research.brief_agent.ComeinClient"), patch(
+            "valuation.research.segment_research.brief_agent.build_chat_model", return_value=FunctionModel(model)
         ):
             brief = run_live_brief(self.root, "业务甲")
         self.assertEqual(actions, ["generate", "generate", "repair", "repair"])
@@ -124,8 +125,8 @@ class ArtifactRepairTests(unittest.TestCase):
                                    "candidate": {**original, "tax_rate": {"2026E": 0.2},
                                                  "rationale": "2025A税费4亿元、税前利润20亿元，2026E沿用20%"}})
 
-        with patch("valuation.operating_cost.cost_agent.ComeinClient"), patch(
-            "valuation.operating_cost.cost_agent.build_chat_model", return_value=FunctionModel(model)
+        with patch("valuation.forecast.corporate.operating_cost.cost_agent.ComeinClient"), patch(
+            "valuation.forecast.corporate.operating_cost.cost_agent.build_chat_model", return_value=FunctionModel(model)
         ):
             result = run_live_cost(self.root)
             self.assertEqual(run_live_cost(self.root)["tax_rate"], result["tax_rate"])
@@ -146,8 +147,8 @@ class ArtifactRepairTests(unittest.TestCase):
             candidate = repair() if "previous_errors" in str(messages) else {"rationale": "缺字段"}
             return response(info, candidate)
 
-        with patch("valuation.operating_cost.cost_agent.ComeinClient"), patch(
-            "valuation.operating_cost.cost_agent.build_chat_model", return_value=FunctionModel(model)
+        with patch("valuation.forecast.corporate.operating_cost.cost_agent.ComeinClient"), patch(
+            "valuation.forecast.corporate.operating_cost.cost_agent.build_chat_model", return_value=FunctionModel(model)
         ):
             for _ in range(2):
                 with self.assertRaisesRegex(SchemaError, "两轮已用完"):
@@ -177,7 +178,7 @@ class ArtifactRepairTests(unittest.TestCase):
         state = new_state("test", ticker="000001", company="示例公司")
         state["completed"] = pipeline.STAGES.copy()
         dump_json(self.root / "dcf_inputs.json", {"previous": True})
-        pipeline._check_completed_artifacts(self.root, state)
+        pipeline.check_artifacts(self.root, state)
         self.assertEqual(state["completed"], pipeline.STAGES[:3])
         self.assertTrue(state["refresh_dcf"])
 
@@ -207,8 +208,8 @@ class ArtifactRepairTests(unittest.TestCase):
         self.assertEqual(load_json(self.root / "split_plan.json"), plan)
         state = new_state("test", ticker="000001", company="示例公司")
         state["completed"] = pipeline.STAGES.copy()
-        with patch.object(pipeline, "_check_completed_artifacts"):
-            self.assertEqual(pipeline._advance(self.root, state), 0)
+        with patch.object(pipeline, "check_artifacts"):
+            self.assertEqual(workflow._advance(self.root, state), 0)
         self.assertEqual(load_json(self.root / "split_plan.json"), plan)
         self.assertEqual(load_json(mapping_proposal_path(self.root)), proposal)
 
@@ -234,13 +235,13 @@ class ArtifactRepairTests(unittest.TestCase):
             workbook.write_bytes(b"workbook fixture")
             return workbook
 
-        with patch.object(pipeline, "_check_completed_artifacts"), patch(
-            "valuation.historical_financials.fx.ensure_valuation_fx"
+        with patch.object(pipeline, "check_artifacts"), patch(
+            "valuation.financial_data.fx.ensure_valuation_fx"
         ), patch.object(pipeline, "build_workbook", side_effect=rebuild) as build, patch.object(
             pipeline, "certify_workbook", return_value={"pass": False, "calc_fails": ["收入预测!D4 公式错误"]},
         ) as certify:
             with self.assertRaises(pipeline.CertificationFailure) as failed:
-                pipeline._advance(self.root, state)
+                workflow._advance(self.root, state)
         self.assertEqual(failed.exception.code, 2)
         build.assert_called_once_with(self.root)
         certify.assert_called_once_with(self.root, workbook)

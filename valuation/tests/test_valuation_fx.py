@@ -6,11 +6,11 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from valuation.historical_financials.fx import SOURCE, INDICATORS, ensure_valuation_fx, fetch_valuation_fx, parse_fixing_rates, run_date
+from valuation.financial_data.fx import SOURCE, INDICATORS, ensure_valuation_fx, fetch_valuation_fx, parse_fixing_rates, run_date
 from valuation.shared.io import dump_json, load_json
-from valuation.shared.markets import valuation_factor, valuation_fx_note
+from valuation.forecast.corporate.markets import valuation_factor, valuation_fx_note
 from valuation.tests.test_foreign_financials import integration_spec
-from valuation.research_dossier.snapshot import snapshot_from_spec
+from valuation.report.research_dossier.snapshot import snapshot_from_spec
 
 AS_OF=date(2025,10,27)
 
@@ -56,7 +56,7 @@ class ValuationFxTests(unittest.TestCase):
         facts["market"]["快照日期"]="2020-01-01"
         facts["valuation_fx"]={"rate":999,"date":"2020-01-01"}
         before=deepcopy(facts["income"])
-        with tempfile.TemporaryDirectory() as directory,patch("valuation.historical_financials.fx.run_date",return_value=AS_OF),patch("valuation.historical_financials.fx.ComeinClient") as client:
+        with tempfile.TemporaryDirectory() as directory,patch("valuation.financial_data.fx.run_date",return_value=AS_OF),patch("valuation.financial_data.fx.ComeinClient") as client:
             run=Path(directory);dump_json(run/"facts.json",facts)
             client.return_value.__enter__.return_value.call.return_value=reply()
             ensure_valuation_fx(run)
@@ -79,7 +79,7 @@ class ValuationFxTests(unittest.TestCase):
 
     def test_a_share_and_same_currency_do_not_fetch_or_rewrite(self):
         for facts in [{"ticker":"300308"},{"market_type":"US","currency":"USD","trading_currency":"USD"}]:
-            with self.subTest(facts=facts),tempfile.TemporaryDirectory() as directory,patch("valuation.historical_financials.fx.ComeinClient") as client:
+            with self.subTest(facts=facts),tempfile.TemporaryDirectory() as directory,patch("valuation.financial_data.fx.ComeinClient") as client:
                 path=Path(directory)/"facts.json";dump_json(path,facts);before=path.read_bytes()
                 ensure_valuation_fx(Path(directory))
                 self.assertEqual(path.read_bytes(),before)
@@ -87,7 +87,7 @@ class ValuationFxTests(unittest.TestCase):
 
     def test_unavailable_quote_never_defaults_to_one(self):
         facts={"market_type":"HK","currency":"CNY","trading_currency":"HKD","as_of":"2025-10-27"}
-        with tempfile.TemporaryDirectory() as directory,patch("valuation.historical_financials.fx.ComeinClient") as client:
+        with tempfile.TemporaryDirectory() as directory,patch("valuation.financial_data.fx.ComeinClient") as client:
             run=Path(directory);dump_json(run/"facts.json",facts)
             client.return_value.__enter__.return_value.call.return_value=reply(rows=[("2025-09-01",.8)])
             self.assertIsNone(ensure_valuation_fx(run,required=False))
@@ -95,7 +95,7 @@ class ValuationFxTests(unittest.TestCase):
             self.assertNotIn("报表币种兑交易币种",load_json(run/"facts.json").get("market",{}))
 
     def test_run_date_uses_shanghai_timezone(self):
-        with patch("valuation.historical_financials.fx.datetime") as clock:
+        with patch("valuation.financial_data.fx.datetime") as clock:
             clock.now.return_value.date.return_value=AS_OF
             self.assertEqual(run_date(),AS_OF)
             self.assertEqual(clock.now.call_args.args[0].key,"Asia/Shanghai")
@@ -136,7 +136,7 @@ class ValuationFxTests(unittest.TestCase):
         facts={"market_type":"HK","currency":"CNY","trading_currency":"HKD",
                "market":{"报表币种兑交易币种":1.2,"每交易单位普通股数":1},
                "valuation_fx":{"base":"CNY","quote":"HKD","rate":1.2}}
-        with tempfile.TemporaryDirectory() as directory,patch("valuation.historical_financials.fx.run_date",return_value=AS_OF),patch("valuation.historical_financials.fx.ComeinClient") as client:
+        with tempfile.TemporaryDirectory() as directory,patch("valuation.financial_data.fx.run_date",return_value=AS_OF),patch("valuation.financial_data.fx.ComeinClient") as client:
             run=Path(directory);dump_json(run/"facts.json",facts)
             client.return_value.__enter__.return_value.call.return_value=reply(rows=[("2025-10-10",.8)])
             self.assertIsNone(ensure_valuation_fx(run,required=False))
@@ -150,7 +150,7 @@ class ValuationFxTests(unittest.TestCase):
         facts={"market_type":"US","currency":"USD","trading_currency":"USD",
                "market":{"每交易单位普通股数":1,"报表币种兑交易币种":8},
                "valuation_fx":{"base":"USD","quote":"HKD","rate":8}}
-        with tempfile.TemporaryDirectory() as directory,patch("valuation.historical_financials.fx.ComeinClient") as client:
+        with tempfile.TemporaryDirectory() as directory,patch("valuation.financial_data.fx.ComeinClient") as client:
             run=Path(directory);dump_json(run/"facts.json",facts)
             ensure_valuation_fx(run)
             saved=load_json(run/"facts.json")
@@ -162,7 +162,7 @@ class ValuationFxTests(unittest.TestCase):
 
     def test_successful_refresh_clears_old_error(self):
         facts={"market_type":"HK","currency":"CNY","trading_currency":"HKD"}
-        with tempfile.TemporaryDirectory() as directory,patch("valuation.historical_financials.fx.run_date",return_value=AS_OF),patch("valuation.historical_financials.fx.ComeinClient") as client:
+        with tempfile.TemporaryDirectory() as directory,patch("valuation.financial_data.fx.run_date",return_value=AS_OF),patch("valuation.financial_data.fx.ComeinClient") as client:
             run=Path(directory);dump_json(run/"facts.json",facts)
             error=run/"logs"/"valuation_fx_error.json";dump_json(error,{"reason":"old failure"})
             client.return_value.__enter__.return_value.call.return_value=reply()

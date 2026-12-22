@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from valuation.research_dossier.analyst_agent import (
+from valuation.report.research_dossier.analyst_agent import (
     AnalystDeps,
     CoverPoint,
     SummaryDraft,
@@ -16,7 +16,7 @@ from valuation.research_dossier.analyst_agent import (
     compile_dossier,
     prepare_dossier,
 )
-from valuation.research_dossier.schema import (
+from valuation.research.dossier_schema import (
     require_summary_notes,
     validate_dossier,
 )
@@ -120,8 +120,8 @@ class ResearchDossierTests(unittest.TestCase):
         )
         body = SimpleNamespace(output=draft.markdown, all_messages=lambda: [])
         summary = SimpleNamespace(output=SummaryDraft.model_validate(draft.model_dump()), all_messages=lambda: [])
-        with patch("valuation.research_dossier.analyst_agent.dossier_agent.run_sync", return_value=body):
-            with patch("valuation.research_dossier.analyst_agent.summary_agent.run_sync", return_value=summary) as run:
+        with patch("valuation.report.research_dossier.analyst_agent.dossier_agent.run_sync", return_value=body):
+            with patch("valuation.report.research_dossier.analyst_agent.summary_agent.run_sync", return_value=summary) as run:
                 markdown, notes = compile_dossier(deps, model=object())
         self.assertEqual(run.call_count, 1)
         self.assertIn(markdown, run.call_args.args[0])

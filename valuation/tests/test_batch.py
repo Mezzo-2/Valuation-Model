@@ -8,12 +8,14 @@ import sys
 import tempfile
 import time
 import unittest
+from collections import Counter
 from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 from valuation.batch import runner as batch
 from valuation.shared.io import dump_json
+from valuation.shared.markets import market_of
 from valuation.shared.state import load_state, save_state
 
 
@@ -42,6 +44,57 @@ def simulated_valuation(run_dir: Path, state: dict) -> int:
     state.update(status="done", completed=[*state["completed"], "certify"], workbook=str(workbook))
     save_state(run_dir, state)
     return 0
+
+
+class DefaultCaseTests(unittest.TestCase):
+    def test_industry_coverage_by_market(self):
+        expected = {
+            "A": set((
+                "农林牧渔 基础化工 钢铁 有色金属 电子 汽车 家用电器 食品饮料 纺织服饰 轻工制造 "
+                "医药生物 公用事业 交通运输 房地产 商贸零售 社会服务 银行 非银金融 综合 建筑材料 "
+                "建筑装饰 电力设备 机械设备 国防军工 计算机 传媒 通信 煤炭 石油石化 环保 美容护理"
+            ).split()),
+            "HK": set((
+                "能源业 原材料业 工业 非必需性消费 必需性消费 医疗保健业 电讯业 公用事业 "
+                "金融业 地产建筑业 资讯科技业 综合企业"
+            ).split()),
+        }
+        cases = batch.load_cases(batch.DEFAULT_CASES)
+        for case in cases:
+            self.assertTrue(case["purpose"].strip(), case["ticker"])
+        for market, industries in expected.items():
+            counts = Counter(c["industry"] for c in cases if market_of(c["ticker"]) == market)
+            self.assertEqual(set(counts), industries)
+            for industry, count in counts.items():
+                limit = {("A", "非银金融"): 2, ("HK", "金融业"): 3}.get((market, industry), 1)
+                self.assertLessEqual(count, limit, (market, industry))
+
+    def test_financial_subsectors_and_accounting_pairs(self):
+        cases = {case["ticker"]: case for case in batch.load_cases(batch.DEFAULT_CASES)}
+        for a, h in [
+            ("600036", "hk00005"),  # 银行
+            ("601318", "hk01299"),  # 保险
+            ("600030", "hk06030"),  # 券商
+            ("600938", "hk00883"),  # 油气
+            ("600941", "hk00941"),  # 电信
+            ("000898", "hk00347"),  # 钢铁
+        ]:
+            with self.subTest(a=a, h=h):
+                self.assertIn(a, cases)
+                self.assertIn(h, cases)
+
+    def test_results_keep_case_metadata_after_execution(self):
+        cases = batch.load_cases(batch.DEFAULT_CASES)
+        first = cases[0]
+        latest = {first["ticker"]: {"ticker": first["ticker"], "status": "failed"}}
+        with tempfile.TemporaryDirectory() as directory:
+            batch.write_results(Path(directory), cases, latest)
+            with (Path(directory) / "results.csv").open(encoding="utf-8-sig", newline="") as stream:
+                rows = list(csv.DictReader(stream))
+        self.assertEqual(len(rows), len(cases))
+        for case, row in zip(cases, rows):
+            self.assertEqual(row["industry"], case["industry"])
+            self.assertEqual(row["purpose"], case["purpose"])
 
 
 class BatchTests(unittest.TestCase):
@@ -163,8 +216,11 @@ class BatchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--simulate"]:
-        from valuation import pipeline
+        from valuation import workflow as pipeline
 
-        with patch.object(pipeline, "_advance", simulated_valuation):
-            raise SystemExit(pipeline.main(sys.argv[2:]))
+        with patch.object(pipeline, "_advance", simulated_valuation), patch(
+            "valuation.routing.classify_security", return_value={"business_type": "corporate", "industry": {}}
+        ):
+            from valuation.cli import main
+            raise SystemExit(main(sys.argv[2:]))
     unittest.main()

@@ -10,24 +10,25 @@ from unittest.mock import patch
 
 from openpyxl import load_workbook
 
-from valuation.peer_valuation.context import load_operating_context, operating_context
-from valuation.peer_valuation.fetch import _fill_one
-from valuation.peer_valuation.judgment import resolve_model_pe
-from valuation.peer_valuation.peer_agent import (
+from valuation.methods.pe.peer_valuation.context import load_operating_context, operating_context
+from valuation.methods.pe.peer_valuation.fetch import _fill_one
+from valuation.methods.pe.peer_valuation.judgment import resolve_model_pe
+from valuation.methods.pe.peer_valuation.peer_agent import (
     ClassifyDeps, ClassifyDraft, CorePick, _run_classify,
     read_valuation_research, search_valuation_research,
 )
-from valuation.peer_valuation.schema import require_comps
-from valuation.research_dossier.analyst_agent import AnalystDeps, _dossier_instructions, format_pack
-from valuation.research_dossier.snapshot import snapshot_from_spec
-from valuation.segment_split.schema import SchemaError
+from valuation.methods.pe.peer_valuation.schema import require_comps
+from valuation.report.research_dossier.analyst_agent import AnalystDeps, _dossier_instructions, format_pack
+from valuation.report.research_dossier.snapshot import snapshot_from_spec
+from valuation.research.contracts import SchemaError
 from valuation.shared.io import dump_json
-from valuation.shared.markets import register_labels, valuation_factor
+from valuation.report.workbook.market_config import register_labels
+from valuation.forecast.corporate.markets import valuation_factor
 from valuation.tests.test_foreign_financials import integration_spec
-from valuation.workbook.anchors import find_row_by_label
-from valuation.workbook.build import build_workbook
-from valuation.workbook.certify import _relative_valuation_errors, certify_workbook
-from valuation.workbook.styles import INPUT_BLUE, MULTIPLE_FMT
+from valuation.report.workbook.anchors import find_row_by_label
+from valuation.report.workbook.build import build_workbook
+from valuation.report.workbook.certify import _relative_valuation_errors, certify_workbook
+from valuation.report.workbook.styles import INPUT_BLUE, MULTIPLE_FMT
 
 
 REASON = "主要参考品牌及音频业务相近的同业，结合本公司盈利增长和风险取30倍；高倍数样本仍保留作业务观察。"
@@ -170,7 +171,7 @@ class ValuationAgentTests(unittest.TestCase):
         spec = case()
         deps = ClassifyDeps("样例", "TEST", spec["comps"]["core"], "2026E", verbose=False)
         result = SimpleNamespace(output=draft(spec), all_messages=lambda: [])
-        with patch("valuation.peer_valuation.peer_agent.classify_agent.run_sync", return_value=result):
+        with patch("valuation.methods.pe.peer_valuation.peer_agent.classify_agent.run_sync", return_value=result):
             card = _run_classify(spec["facts"], deps.filled, None, deps=deps)
         self.assertEqual(card["model_pe"], 30.)
         self.assertEqual(card["pe_adjust"], 1.)
@@ -185,13 +186,13 @@ class ValuationAgentTests(unittest.TestCase):
         search_valuation_research(ctx, "样例估值")
         ref = deps.hits[0]["ref"]
         unread = SimpleNamespace(output=draft(spec, model_pe_sources=[ref]), all_messages=lambda: [])
-        with patch("valuation.peer_valuation.peer_agent.classify_agent.run_sync", return_value=unread):
+        with patch("valuation.methods.pe.peer_valuation.peer_agent.classify_agent.run_sync", return_value=unread):
             with self.assertRaises(SchemaError):
                 _run_classify(spec["facts"], deps.filled, None, deps=deps)
         self.assertIn("次数已用完", search_valuation_research(ctx, "再次检索"))
         self.assertIn("原片段", read_valuation_research(ctx, ref))
         self.assertIn("次数已用完", read_valuation_research(ctx, ref))
-        with patch("valuation.peer_valuation.peer_agent.classify_agent.run_sync", return_value=unread):
+        with patch("valuation.methods.pe.peer_valuation.peer_agent.classify_agent.run_sync", return_value=unread):
             card = _run_classify(spec["facts"], deps.filled, None, deps=deps)
         self.assertEqual(card["model_pe_sources"][0]["title"], hit["title"])
 
@@ -201,7 +202,7 @@ class ModelPEWorkbookTests(unittest.TestCase):
         for market in ("A", "HK", "US"):
             spec = case(market)
             with self.subTest(market=market), tempfile.TemporaryDirectory() as directory:
-                with patch("valuation.workbook.build.load_spec", return_value=spec):
+                with patch("valuation.report.workbook.build.load_spec", return_value=spec):
                     path = build_workbook(Path(directory))
                 wb = load_workbook(path)
                 register_labels(wb, spec["facts"])
@@ -215,7 +216,7 @@ class ModelPEWorkbookTests(unittest.TestCase):
                 self.assertEqual(ws.cell(row, 2).number_format, MULTIPLE_FMT)
                 self.assertEqual(ws.cell(row, 2).font.color.rgb[-6:], INPUT_BLUE)
                 self.assertEqual(_relative_valuation_errors(wb, spec), [])
-                with patch("valuation.workbook.certify.load_spec", return_value=spec):
+                with patch("valuation.report.workbook.certify.load_spec", return_value=spec):
                     report = certify_workbook(Path(directory), path)
                 self.assertTrue(report["pass"], report["fails"])
                 neutral = find_row_by_label(ws, "中性")
@@ -225,7 +226,7 @@ class ModelPEWorkbookTests(unittest.TestCase):
     def test_legacy_row_is_a_labeled_mean_link(self):
         spec = integration_spec("HK")
         with tempfile.TemporaryDirectory() as directory:
-            with patch("valuation.workbook.build.load_spec", return_value=spec):
+            with patch("valuation.report.workbook.build.load_spec", return_value=spec):
                 path = build_workbook(Path(directory))
             wb = load_workbook(path)
             ws = wb["相对估值预测"]
