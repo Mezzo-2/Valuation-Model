@@ -17,7 +17,7 @@ def execute(args: argparse.Namespace, parser: argparse.ArgumentParser, run_dir: 
     mapping_input = None
     if args.annual_parent_mapping is not None:
         from valuation.research.contracts import SchemaError
-        from valuation.research.segment_split.split_plan import read_annual_parent_mapping
+        from valuation.research.split.split_plan import read_annual_parent_mapping
         if args.rebuild_only or (args.resume and "historical_fill" in state.get("completed", [])):
             parser.error("年度映射用于尚未完成历史回填的运行")
         ticker = state["ticker"] if args.resume else args.ticker

@@ -21,7 +21,7 @@ from valuation.methods.pe.peer_valuation.schema import require_comps
 from valuation.report.research_dossier.analyst_agent import AnalystDeps, _dossier_instructions, format_pack
 from valuation.report.research_dossier.snapshot import snapshot_from_spec
 from valuation.research.contracts import SchemaError
-from valuation.shared.io import dump_json
+from valuation.shared.io import item_dir, dump_json
 from valuation.report.workbook.market_config import register_labels
 from valuation.forecast.corporate.markets import valuation_factor
 from valuation.tests.test_foreign_financials import integration_spec
@@ -149,9 +149,10 @@ class ValuationContextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             dump_json(root / "segment_split_notes.json", notes)
-            dump_json(root / "cost_assumptions.json", spec["cost"])
+            dump_json(item_dir(root, "cost") / "forecast.json", spec["cost"])
             for name, card in spec["forecasts"].items():
-                dump_json(root / f"forecast_notes_{name}.json", card)
+                from valuation.shared.io import segment_artifact
+                dump_json(segment_artifact(root, "forecast_notes", name), card)
             context = load_operating_context(root, spec["facts"])
         self.assertIn("2026E", context["pnl"])
 

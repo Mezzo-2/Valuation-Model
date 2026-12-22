@@ -22,7 +22,7 @@ from valuation.forecast.corporate.markets import (
 )
 from valuation.report.workbook.market_config import (historical_rows, fee_rows, deductible_fees, assumption_rows, pnl_rows, operating_key, operating_margin_name, ratio_name, ratio_formula, foreign_pnl_formulas, pnl_notes, assumption_history_formula)
 
-from valuation.research.segment_research.methods import (
+from valuation.research.items.corporate_methods import (
     RATE_FIELDS,
     as_growth_rate,
     assume_unit,
@@ -131,8 +131,6 @@ def build_workbook(run_dir: Path) -> Path:
     from valuation.report.workbook.dcf_sheet import enabled, build_dcf_sheets
     if enabled(spec):
         build_dcf_sheets(wb, spec)
-        from valuation.shared.io import dump_json
-        dump_json(spec_dir(run_dir) / "dcf_results.json", spec["dcf"])
     _summary(wb, spec)
 
     wb._sheets.sort(key=lambda ws: order.index(ws.title))

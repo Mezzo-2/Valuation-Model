@@ -6,22 +6,27 @@ from fcntl import LOCK_EX, flock
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+from hashlib import sha256
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-OUTPUT_DIR = PROJECT_ROOT / "output"
-BATCH_OUTPUT_DIR = OUTPUT_DIR / "valuation-tests"
+OUTPUT_DIR = PROJECT_ROOT / "output" / "runs"
+BATCH_OUTPUT_DIR = PROJECT_ROOT / "output" / "batches"
+SMOKE_OUTPUT_DIR = PROJECT_ROOT / "output" / "smoke"
+SEGMENT_FILES = {"research_brief": "brief.json", "forecast_notes": "forecast.json"}
 
 
 def find_run_in_output(token: str, output_dir: Path, batch_output_dir: Path) -> Path:
     direct = output_dir / token
     if (direct / "run_state.json").exists():
         return direct
-    matches = sorted(
+    matches = set(
         path.parent
         for path in output_dir.rglob("run_state.json")
         if token == path.parent.name
         or (token in path.parent.name and not path.is_relative_to(batch_output_dir))
     )
+    matches.update(path.parent for path in batch_output_dir.rglob("run_state.json") if token == path.parent.name)
+    matches = sorted(matches)
     if len(matches) == 1:
         return matches[0]
     if not matches:
@@ -57,11 +62,19 @@ def spec_dir(run_dir: Path) -> Path:
 
 
 def artifacts_dir(run_dir: Path) -> Path:
-    return run_dir
+    return run_dir / "deliverables"
 
 
 def logs_dir(run_dir: Path) -> Path:
     return run_dir / "logs"
+
+
+def runtime_dir(run_dir: Path) -> Path:
+    return run_dir / "work" / "runtime"
+
+
+def evidence_dir(run_dir: Path) -> Path:
+    return run_dir / "evidence"
 
 
 def workbook_filename(company: str | None, ticker: str | None = None) -> str:
@@ -71,6 +84,17 @@ def workbook_filename(company: str | None, ticker: str | None = None) -> str:
 
 def workbook_path(run_dir: Path, company: str | None = None, ticker: str | None = None) -> Path:
     return artifacts_dir(run_dir) / workbook_filename(company, ticker)
+
+
+def relative_run_path(run_dir: Path, path: Path) -> str:
+    return str(path.resolve().relative_to(run_dir.resolve()))
+
+
+def resolve_run_path(run_dir: Path, value: str) -> Path:
+    path = (run_dir / value).resolve()
+    if not path.is_relative_to(run_dir.resolve()):
+        raise ValueError("产物路径超出当前运行目录")
+    return path
 
 
 def _safe_filename(text: str | None) -> str:
@@ -84,21 +108,22 @@ def safe_segment_filename(segment: str) -> str:
 
 
 def segment_artifact(root: Path, prefix: str, segment: str) -> Path:
-    current = root / f"{prefix}_{safe_segment_filename(segment)}.json"
-    if current.is_file():
-        return current
-    legacy = root / f"{prefix}_{segment}.json"
-    if legacy.resolve().is_relative_to(root.resolve()) and legacy.is_file():
-        return legacy
-    return current
+    return item_dir(root, segment) / SEGMENT_FILES[prefix]
 
 
 def active_segment_artifacts(root: Path, prefix: str) -> list[Path]:
     notes_path = root / "segment_split_notes.json"
     if not notes_path.is_file():
-        return sorted(root.glob(f"{prefix}_*.json"))
+        return sorted((root / "work" / "items").glob(f"*/{SEGMENT_FILES[prefix]}"))
     return [segment_artifact(root, prefix, row["name"])
             for row in load_json(notes_path).get("final_segments", []) if row.get("name")]
+
+
+def item_dir(run_dir: Path, item_id: str) -> Path:
+    """为对象生成可读且不受路径字符影响的独立目录。"""
+    digest = sha256(str(item_id).encode("utf-8")).hexdigest()
+    label = safe_segment_filename(str(item_id))[:40] or "未命名"
+    return run_dir / "work" / "items" / f"{label}__{digest[:16]}"
 
 
 def dossier_path(run_dir: Path, company: str | None = None) -> Path:

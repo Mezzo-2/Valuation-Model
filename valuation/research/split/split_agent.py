@@ -161,27 +161,30 @@ def _official_lines(deps: SplitAgentDeps) -> tuple[str, str, str]:
 def _caliber_search_instructions(ctx: RunContext[SplitAgentDeps]) -> str:
     deps = ctx.deps
     official, rows, example = _official_lines(deps)
+    gaps = json.dumps(deps.parent_history_gaps, ensure_ascii=False)
     return (
-        f"你为{deps.label}写下一句检索问句，用来确认研报如何拆分主营收入，或决定停搜。\n"
-        f"进门 MCP 分部行用于确定父项并对账，问句点公司名：{official}。往年改名不是并列分部。{rows or ''}\n"
-        f"还可检索 {deps.searches_left} 次。\n"
-        "用进门 MCP 提供的公司披露和研报了解公司如何取得收入、承担成本和风险。"
-        f"第一次检索：{example}。"
-        "看过 hits 后，若口径还不完整，用材料里已经写出的对象名称补搜。"
-        f"缺少同口径父项的年份：{json.dumps(deps.parent_history_gaps, ensure_ascii=False)}。"
-        "只在缺口影响拆分判断时补查相关历史资料。"
+        f"你正在为 {deps.label} 调研主营业务拆分口径（剩余检索次数：{deps.searches_left}）。\n"
+        f"已知官方年报分部：{official}（近期明细：{rows or '无'}；往年改名不是并列分部；缺同口径年份：{gaps}）。\n"
+        "任务：\n"
+        f"- 首轮检索：围绕公司如何取得收入、市场主流研报如何拆分其业务线发起中文检索（问句须包含公司名或代码，例如：{example}）。\n"
+        "- 后续轮次：若已有结果已能清晰覆盖主要业务且可与年报分部对账，将 stop 设为 true；"
+        "若仍缺关键业务拆分或历史缺口影响判断，请针对材料中出现的具体业务名称写下一句检索。"
     )
 
 
 def _caliber_instructions(ctx: RunContext[SplitAgentDeps]) -> str:
     deps = ctx.deps
     official, rows, _example = _official_lines(deps)
+    gaps = json.dumps(deps.parent_history_gaps, ensure_ascii=False)
     return (
-        f"你是{deps.label}的口径确认。这一拍给出待历史回填验证的名单。\n"
-        f"进门 MCP 分部行用于确定父项并对账：{official}。往年改名不是并列分部。{rows or ''}\n"
-        f"{CALIBER_RULES}"
-        f"缺少同口径父项的年份：{json.dumps(deps.parent_history_gaps, ensure_ascii=False)}。"
-        "提供有历史收入依据的拆分名单。历史回填沿用已有的同年同口径分部收入，按需补足缺口。"
+        f"你负责确定 {deps.label} 的主营收入拆分候选名单，供下一步历史回填验证。\n"
+        f"已知官方年报分部：{official}（近期明细：{rows or '无'}；往年改名不是并列分部；缺同口径年份：{gaps}）。\n"
+        "选口原则：\n"
+        "1. 跨期可比、互不重叠、能解释核心经营驱动，且能加总对账至公司营业收入。\n"
+        "2. 若研报有更细且具备历史数据支撑的拆法，选 caliber=\"drilled\"，每条子项须挂回对应的年报父口径（parent）；"
+        "若无可靠更细口径，选 caliber=\"official\" 停在年报分部。\n"
+        "3. 仅在早期年份出现、近期已合并的旧分部不单独拆出；合并多家近似表述时，在 source_terms 保留原文词组以便回指。\n"
+        "4. 不要为凑数量而硬拆；总营收与父口径间的微小差额归入「其他」。"
     )
 
 

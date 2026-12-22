@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from valuation.shared.io import evidence_dir
+
 import re
 from datetime import date, datetime
 from pathlib import Path
@@ -706,7 +708,7 @@ def collect_and_normalize_pb_inputs(
     peer_candidates: list[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     """阶段 2 & 3：取行情、财务、盈利预测与同业数据，并统一为普通股口径，写入 pb_inputs.json。"""
-    log_root = logs_dir(run_dir) / "mcp"
+    log_root = evidence_dir(run_dir) / "mcp"
     log_root.mkdir(parents=True, exist_ok=True)
 
     from valuation.financial_data.statements import canonical_code
@@ -1079,3 +1081,102 @@ def load_inputs(run_dir: Path) -> dict:
         if payload.get("latest_interim"):
             payload["latest_interim"] = apply_selected_to_period(dict(payload["latest_interim"]), estimates)
     return payload
+
+
+def collect_pb_peers(
+    inputs: dict[str, Any],
+    peer_candidates: list[tuple[str, str]],
+    *,
+    run_dir: Path,
+    mcp: Any = None,
+    financial_model: Any = None,
+) -> list[dict[str, Any]]:
+    """为已有 pb_inputs.json 补拉同业行情、历史财报与机构一致预期，写回 pb_inputs.json。"""
+    if not peer_candidates:
+        return []
+    sec = inputs.get("security") or {}
+    ticker = str(sec.get("ticker") or "")
+    subsector = str(sec.get("subsector") or sec.get("sector") or "")
+    valuation_date = str(inputs.get("valuation_date") or datetime.now().strftime("%Y-%m-%d"))
+    target_fy = int(inputs.get("target_fiscal_year") or int(valuation_date[:4]))
+    forecast_years = [int(y) for y in (inputs.get("forecast_years") or [target_fy, target_fy + 1, target_fy + 2])]
+    year_end = year_end_of(inputs)
+    _, hist_years, interim_specs = _build_report_date_queries(target_fy, year_end, valuation_date)
+    log_root = evidence_dir(run_dir) / "mcp" / "pb_collect"
+    log_root.mkdir(parents=True, exist_ok=True)
+
+    from valuation.financial_data.statements import canonical_code
+    peer_codes = [canonical_code(code) for code, _ in peer_candidates]
+    owns_client = mcp is None
+    if owns_client:
+        from valuation.comein.comein import ComeinClient
+        client_ctx = ComeinClient()
+        api = client_ctx.__enter__()
+    else:
+        client_ctx = None
+        api = mcp
+
+    try:
+        quote_raw, quote_rows = fetch_price_performance(api, peer_codes)
+        quotes_by_canonical, quotes_by_code6 = index_listing_quotes(quote_rows)
+        missing_names = [
+            p_name for p_code, p_name in peer_candidates
+            if pick_listing_quote(quotes_by_canonical, quotes_by_code6, p_code) is None and p_name
+        ]
+        if missing_names:
+            _, name_rows = fetch_price_performance(api, missing_names)
+            wanted = set(peer_codes)
+            quote_rows.extend(
+                row for row in name_rows
+                if canonical_code(normalize_quote_row(row).get("full_code") or "") in wanted
+            )
+            quotes_by_canonical, quotes_by_code6 = index_listing_quotes(quote_rows)
+        dump_json(log_root / "pb_peers_price_performance.json", quote_raw)
+
+        from valuation.financial_data.statements import fetch_statements, select_rows
+        print(f"[peer] 拉取 {len(peer_candidates)} 家金融同业行情、财报与机构预期…", flush=True)
+        all_fin = fetch_statements(api, run_dir, ticker, valuation_date, queries=peer_codes)
+
+        forecast_raw_by_key: dict[str, Any] = {}
+        for p_code, p_name in peer_candidates:
+            p_key = canonical_code(p_code)
+            try:
+                f_raw = api.profit_forecast([p_key], fiscalYears=[str(y) for y in forecast_years])
+                if not _forecast_matches(f_raw, p_key):
+                    f_raw = api.profit_forecast([p_name], fiscalYears=[str(y) for y in forecast_years])
+                forecast_raw_by_key[p_key] = f_raw
+                dump_json(log_root / f"pb_profit_forecast_{p_key}.json", f_raw)
+            except Exception as exc:
+                forecast_raw_by_key[p_key] = {"error": str(exc)}
+
+        peers_data: list[dict[str, Any]] = []
+        for p_code, p_name in peer_candidates:
+            p_key = canonical_code(p_code)
+            p_c6, _ = parse_a_share_code(p_code)
+            p_quote = pick_listing_quote(quotes_by_canonical, quotes_by_code6, p_code)
+            p_rows = select_rows(all_fin, p_code, valuation_date)
+            p_annuals, p_interim = _periods(p_rows, hist_years, interim_specs, valuation_date,
+                                           fallback=(p_quote or {}).get("total_shares_m"))
+            p_consensus = parse_profit_forecast_records(
+                forecast_raw_by_key.get(p_key), p_key, forecast_years, valuation_date
+            )
+            peers_data.append({
+                "ticker": p_code,
+                "code6": p_c6,
+                "name": p_name,
+                "subsector": subsector,
+                "market": p_quote or {"price": None, "valuation_date": "", "currency": (p_quote or {}).get("currency") or ""},
+                "historical_annual": p_annuals,
+                "latest_interim": p_interim,
+                "consensus_forecast": p_consensus,
+            })
+        print(f"[peer] 同业数据拉取完成：{len(peers_data)} 家", flush=True)
+    finally:
+        if client_ctx is not None:
+            client_ctx.__exit__(None, None, None)
+
+    raw_inputs = load_json(run_dir / "pb_inputs.json")
+    raw_inputs["peers"] = peers_data
+    dump_json(run_dir / "pb_inputs.json", raw_inputs)
+    inputs["peers"] = peers_data
+    return peers_data

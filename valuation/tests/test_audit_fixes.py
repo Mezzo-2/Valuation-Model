@@ -9,7 +9,7 @@ from valuation.forecast.corporate.operating_cost.schema import normalize_cost, v
 from valuation.methods.pe.peer_valuation.peer_agent import _coverage_gaps
 from valuation.methods.pe.peer_valuation.schema import normalize_comps, validate_comps
 from valuation.report.research_dossier.attribution import _is_stale, _parse_date, _split_houses
-from valuation.research.segment_research.methods import roll_segment
+from valuation.research.items.corporate_methods import roll_segment
 from valuation.research.segment_research.schema import normalize_forecast
 from valuation.report.workbook.build import consensus_median_formula
 from valuation.report.workbook.certify import formula_is_dangerous, median_range_is_empty

@@ -19,11 +19,11 @@ from valuation.forecast.financial.financials import (
     parse_profit_forecast_records,
 )
 from valuation.report.financial import write_pb_dossier, write_pb_snapshot
-from valuation.research.financial_events import run_pb_research
+from valuation.research.events import run_pb_research
 from valuation.routing import RoutingError, classify_from_detail_row, classify_security
 from valuation.forecast.financial.schema import SCHEMA_VERSION, tagged_value
-from valuation.report.workbook.financial_certify import _ExcelEvaluator, certify_pb_workbook
-from valuation.report.workbook.financial import (
+from valuation.report.workbook.pb_checks import _ExcelEvaluator, certify_pb_workbook
+from valuation.report.workbook.financial_sheets import (
     PB_SHEET_ORDER,
     build_pb_workbook,
 )
@@ -458,10 +458,10 @@ import sys
 import valuation.cli
 import valuation.workflow
 import valuation.financial_stages
-import valuation.report.workbook.financial
+import valuation.report.workbook.financial_sheets
 import valuation.methods.pb.calculate
 import valuation.forecast.financial.financials
-import valuation.research.financial_events
+import valuation.research.events
 import valuation.forecast.financial.equity
 import valuation.report.financial
 

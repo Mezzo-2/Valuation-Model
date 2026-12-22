@@ -9,7 +9,7 @@ from zipfile import is_zipfile
 
 from valuation.shared.io import (
     PROJECT_ROOT, active_segment_artifacts, artifacts_dir, dossier_path, dump_json,
-    load_json, logs_dir, spec_dir,
+    item_dir, load_json, logs_dir, relative_run_path, resolve_run_path, spec_dir,
 )
 from valuation.research.repair import fingerprint
 from valuation.shared.state import CertificationFailure, StageProcessError, save_failure, save_state
@@ -19,23 +19,12 @@ from valuation.report.workbook.certify import certify_workbook
 
 ROOT = PROJECT_ROOT
 
-STAGES = [
-    "historical_financials",
-    "segment_split",
-    "historical_fill",
-    "segment_research",
-    "operating_cost",
-    "peer_valuation",
-    "dcf",
-    "research_dossier",
-    "build",
-    "certify",
-]
+from valuation.shared.stages import STAGES
 
 STAGE_MODULES = {
     "historical_financials": "valuation.financial_data.write",
-    "segment_split": "valuation.research.segment_split.write",
-    "historical_fill": "valuation.research.segment_split.write_hist",
+    "segment_split": "valuation.research.split.write",
+    "historical_fill": "valuation.research.split.write_hist",
     "segment_research": "valuation.research.segment_research.write",
     "operating_cost": "valuation.forecast.corporate.operating_cost.write",
     "peer_valuation": "valuation.methods.pe.peer_valuation.write",
@@ -71,11 +60,11 @@ def run_stage(stage: str, run_dir: Path, state: dict) -> None:
         gather_forecasts(run_dir)
     elif stage == "build":
         path = build_workbook(run_dir)
-        state["workbook"] = str(path)
+        state["workbook"] = relative_run_path(run_dir, path)
         state["workbook_version"] = _workbook_version(run_dir, path)
         print(f"workbook: {path}")
     elif stage == "certify":
-        path = Path(state["workbook"]) if state.get("workbook") else None
+        path = resolve_run_path(run_dir, state["workbook"]) if state.get("workbook") else None
         if path is None or _workbook_is_stale(run_dir, state):
             raise WorkbookArtifactError("工作簿缺失、已改变或使用了旧版输入")
         _certify(run_dir, state, path)
@@ -162,16 +151,18 @@ def _write_partial_dossier(run_dir: Path, state: dict) -> None:
     lines.extend(["", "已完成阶段", "", *[f"- {stage}" for stage in state["completed"]]])
     cards = active_segment_artifacts(run_dir, "forecast_notes")
     if cards:
-        lines.extend(["", "已有分部预测", "", *[f"- [{path.stem}]({path.name})" for path in cards]])
+        from os.path import relpath
+        lines.extend(["", "已有分部预测", "", *[f"- [{path.parent.name}]({relpath(path, artifacts_dir(run_dir))})" for path in cards]])
+    dossier_path(run_dir).parent.mkdir(parents=True, exist_ok=True)
     dossier_path(run_dir).write_text("\n".join(lines) + "\n", encoding="utf-8")
-    dump_json(run_dir / "snapshot.json", {"ticker": facts["ticker"], "method": "pe",
+    dump_json(artifacts_dir(run_dir) / "snapshot.json", {"ticker": facts["ticker"], "method": "pe",
               "valuation_status": "insufficient_data", "valuation": {}, "missing_items": state["financial_limitations"]})
 
 
 def _build_partial(run_dir: Path, state: dict) -> None:
     from valuation.report.workbook.build import build_hist_workbook
     path = build_hist_workbook(run_dir)
-    state["workbook"] = str(path)
+    state["workbook"] = relative_run_path(run_dir, path)
     state["workbook_version"] = _workbook_version(run_dir, path)
 
 
@@ -189,7 +180,7 @@ def check_artifacts(run_dir: Path, state: dict) -> None:
         _invalidate_from(run_dir, state, "segment_research")
     if "operating_cost" in state["completed"]:
         try:
-            require_cost(load_json(root / "cost_assumptions.json"), load_json(root / "facts.json"))
+            require_cost(load_json(item_dir(root, "cost") / "forecast.json"), load_json(root / "facts.json"))
         except (FileNotFoundError, ValueError, TypeError, AttributeError):
             _invalidate_from(run_dir, state, "operating_cost")
     if "certify" in state["completed"]:
@@ -221,20 +212,22 @@ def _workbook_version(run_dir: Path, path: Path) -> str:
     root = spec_dir(run_dir)
     inputs = [root / name for name in (
         "facts.json", "company_info.json", "segment_split_notes.json", "consensus_estimates.json",
-        "cost_assumptions.json", "comps_spec.json", "summary_notes.json", "dcf_inputs.json",
-    )] + active_segment_artifacts(root, "forecast_notes")
+        "comps_spec.json", "summary_notes.json", "dcf_inputs.json",
+    )] + [item_dir(root, "cost") / "forecast.json"] + active_segment_artifacts(root, "forecast_notes")
     versions = {}
     for source in [path, *inputs]:
         if source.is_file():
             with source.open("rb") as stream:
-                versions[source.name] = file_digest(stream, "sha256").hexdigest()
+                resolved = source.resolve()
+                base = root.resolve()
+                versions[str(resolved.relative_to(base)) if resolved.is_relative_to(base) else str(resolved)] = file_digest(stream, "sha256").hexdigest()
     return fingerprint(versions)
 
 
 def _workbook_is_stale(run_dir: Path, state: dict) -> bool:
     if not state.get("workbook"):
         return True
-    path = Path(state["workbook"])
+    path = resolve_run_path(run_dir, state["workbook"])
     version = state.get("workbook_version")
     if not path.is_file():
         return True
@@ -295,13 +288,13 @@ def _build_and_certify(run_dir: Path, state: dict) -> int:
     print("== rebuild-only ==")
     if state.get("financial_limitations"):
         _build_partial(run_dir, state)
-        _certify(run_dir, state, Path(state["workbook"]))
+        _certify(run_dir, state, resolve_run_path(run_dir, state["workbook"]))
         save_state(run_dir, state)
         return 0
     from valuation.financial_data.fx import ensure_valuation_fx
     ensure_valuation_fx(run_dir)
     path = build_workbook(run_dir)
-    state["workbook"] = str(path)
+    state["workbook"] = relative_run_path(run_dir, path)
     state["workbook_version"] = _workbook_version(run_dir, path)
     try:
         _certify(run_dir, state, path)

@@ -8,7 +8,7 @@ from valuation.forecast.financial.equity import cash_dividend, roll_common_equit
 from valuation.forecast.financial.financials import normalize_period_common_equity, normalize_quote_row
 from valuation.forecast.financial.income_statement import roll_forecast
 from valuation.methods.pb.calculate import _same_issuer
-from valuation.research.financial_events import _infer_status, merge_events
+from valuation.research.events import _infer_status, merge_events
 from valuation.research.items.runner import run_item
 from valuation.routing import listing_market
 
@@ -223,8 +223,44 @@ class AnnualModelTests(unittest.TestCase):
     def test_peer_pool_drops_the_same_issuer(self):
         from valuation.methods.pb.peers import select_peer_candidates
 
-        codes = [code for code, _name in select_peer_candidates("broker", "broker", "600030.SH")]
+        pool = [("600030.SH", "中信证券"), ("601688.SH", "华泰证券"), ("06030.HK", "中信证券H")]
+        codes = [code for code, _name in select_peer_candidates("broker", "broker", "600030.SH", candidates=pool)]
         self.assertNotIn("600030.SH", codes)
+        self.assertNotIn("06030.HK", codes)
         self.assertIn("601688.SH", codes)
-        cross = [code for code, _name in select_peer_candidates("broker", "broker", "06030.HK")]
+        cross = [code for code, _name in select_peer_candidates("broker", "broker", "06030.HK", candidates=pool)]
         self.assertNotIn("600030.SH", cross)
+        self.assertIn("601688.SH", cross)
+
+    def test_peer_agent_supports_pb_metric_for_financial_valuation(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from valuation.methods.pe.peer_valuation.peer_agent import (
+            ClassifyDeps, ClassifyDraft, CorePick, _classify_instructions, run_live_pb_peers,
+        )
+
+        deps = ClassifyDeps(company="汇丰控股", ticker="00005.HK", filled=[], y1="2026E", metric="pb")
+        inst = _classify_instructions(SimpleNamespace(deps=deps))
+        self.assertIn("目标 P/B", inst)
+        self.assertIn("ROE", inst)
+
+        fake_draft = ClassifyDraft(
+            core=[CorePick(ticker="02388.HK", note="香港本地大型银行"), CorePick(ticker="02888.HK", note="国际银行")],
+            model_pe=1.35,
+            model_pe_reason="【估值依据】参考中银香港与渣打前瞻P/B，结合17% ROTE及高分红回购给予定价1.35x P/B。",
+            rationale="跨国高ROE银行相对A股国有行存在合理溢价。",
+        )
+        inputs = {
+            "security": {"company": "汇丰控股", "ticker": "00005.HK", "sector": "bank", "subsector": "bank", "market": "HK"},
+            "peers": [
+                {"ticker": "02388.HK", "name": "中银香港", "forward_pb": 1.15, "roe": 0.12},
+                {"ticker": "02888.HK", "name": "渣打集团", "forward_pb": 1.25, "roe": 0.13},
+            ],
+        }
+        forecast = {"years": [{"year": "2026E", "roe": 0.17, "bvps": 11.0}]}
+        with patch("valuation.methods.pe.peer_valuation.peer_agent.classify_agent.run_sync",
+                   return_value=SimpleNamespace(output=fake_draft)):
+            out = run_live_pb_peers(inputs, forecast, model=object())
+        self.assertIsNotNone(out)
+        self.assertEqual(out["value"], 1.35)
+        self.assertIn("【估值依据】", out["basis"])

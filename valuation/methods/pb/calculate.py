@@ -87,13 +87,27 @@ def _evaluate_peers(
     *,
     company: str = "",
     code: str = "",
+    input_peers: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[float]]:
     evaluated: list[dict[str, Any]] = []
     core_forward_pbs: list[float] = []
+    input_by_ticker = {
+        str(p.get("ticker") or ""): p
+        for p in (input_peers or [])
+        if isinstance(p, dict) and p.get("ticker")
+    }
 
     for peer in peers_forecast:
+        ticker = str(peer.get("ticker") or "")
+        inp_market = (input_by_ticker.get(ticker) or {}).get("market") or {}
         price = peer.get("price")
+        if not is_finite_number(price):
+            price = inp_market.get("price")
         actual_bvps = peer.get("actual_bvps")
+        used_quote_ref = False
+        if not is_finite_number(actual_bvps) and is_finite_number(inp_market.get("quote_bvps")) and float(inp_market["quote_bvps"]) > 0:
+            actual_bvps = float(inp_market["quote_bvps"])
+            used_quote_ref = True
         peer_fy = peer.get("target_fiscal_year")
         forward_bvps = peer.get("forward_bvps")
         if forward_bvps is None and isinstance(peer.get("equity_roll"), dict):
@@ -104,6 +118,9 @@ def _evaluate_peers(
             )
 
         actual_pb = compute_pb(price, actual_bvps)
+        if actual_pb is None and is_finite_number(inp_market.get("quote_pb")) and float(inp_market["quote_pb"]) > 0:
+            actual_pb = float(inp_market["quote_pb"])
+            used_quote_ref = True
         reasons: list[str] = []
         if peer.get("excluded_reason"):
             reasons.append(str(peer["excluded_reason"]))
@@ -123,12 +140,16 @@ def _evaluate_peers(
         if in_core and forward_pb is not None:
             core_forward_pbs.append(forward_pb)
 
+        note = str(peer.get("note") or "")
+        if used_quote_ref and "行情当期" not in note:
+            note = f"{note}；行情当期BVPS/P/B参考".lstrip("；")
+
         evaluated.append({
-            "ticker": peer.get("ticker", ""),
+            "ticker": ticker,
             "name": peer.get("name", ""),
             "subsector": peer.get("subsector", ""),
             "price": float(price) if is_finite_number(price) else None,
-            "price_date": peer.get("price_date", ""),
+            "price_date": peer.get("price_date") or str(inp_market.get("valuation_date") or ""),
             "actual_period": peer.get("actual_period", ""),
             "actual_bvps": float(actual_bvps) if is_finite_number(actual_bvps) else None,
             "actual_pb": actual_pb,
@@ -138,7 +159,7 @@ def _evaluate_peers(
             "roe": float(peer["roe"]) if is_finite_number(peer.get("roe")) else None,
             "in_core_pool": in_core,
             "exclusion_reason": "；".join(reasons) if reasons else "",
-            "note": peer.get("note", ""),
+            "note": note,
         })
 
     return evaluated, core_forward_pbs
@@ -216,13 +237,22 @@ def calculate_pb(inputs: dict[str, Any], forecast: dict[str, Any]) -> dict[str, 
 
     # 同业验证与分位数倍数
     security = inputs.get("security") or {}
+    company_name = str(security.get("company") or "")
+    company_code = str(security.get("code6") or security.get("ticker") or "")
     peers_evaluated, core_pbs = _evaluate_peers(
         forecast.get("peers") or [],
         target_fy,
-        company=str(security.get("company") or ""),
-        code=str(security.get("code6") or security.get("ticker") or ""),
+        company=company_name,
+        code=company_code,
+        input_peers=inputs.get("peers") or [],
     )
     core_count = len(core_pbs)
+    ref_pbs = [
+        float(p["actual_pb"])
+        for p in peers_evaluated
+        if is_finite_number(p.get("actual_pb")) and float(p["actual_pb"]) > 0
+        and not _same_issuer(p, company_name, company_code)
+    ]
     peer_p25 = percentile_inc(core_pbs, 0.25) if core_count >= MIN_CORE_PEERS else None
     peer_p50 = percentile_inc(core_pbs, 0.50) if core_count >= MIN_CORE_PEERS else None
     peer_p75 = percentile_inc(core_pbs, 0.75) if core_count >= MIN_CORE_PEERS else None
@@ -242,6 +272,18 @@ def calculate_pb(inputs: dict[str, Any], forecast: dict[str, Any]) -> dict[str, 
         bear_pb = neutral_pb * (peer_p25 / peer_p50)
         bull_pb = neutral_pb * (peer_p75 / peer_p50)
         multiple_basis = str(override.get("basis") or "事件与基本面独立倍数判断（区间按同业分位比例跟随）")
+    elif has_override and len(ref_pbs) >= MIN_CORE_PEERS:
+        ref_p25 = percentile_inc(ref_pbs, 0.25)
+        ref_p50 = percentile_inc(ref_pbs, 0.50)
+        ref_p75 = percentile_inc(ref_pbs, 0.75)
+        neutral_pb = float(override_val)
+        if ref_p50 and ref_p25 and ref_p75 and ref_p50 > 0:
+            bear_pb = neutral_pb * (ref_p25 / ref_p50)
+            bull_pb = neutral_pb * (ref_p75 / ref_p50)
+            peer_p25, peer_p50, peer_p75 = ref_p25, ref_p50, ref_p75
+        else:
+            bear_pb, bull_pb = neutral_pb * 0.9, neutral_pb * 1.1
+        multiple_basis = str(override.get("basis") or f"基于同业行情P/B参考池（{len(ref_pbs)}家）的独立倍数判断")
     elif peer_p25 is not None and peer_p50 is not None and peer_p75 is not None:
         bear_pb, neutral_pb, bull_pb = peer_p25, peer_p50, peer_p75
         multiple_basis = f"核心同业池（{core_count}家）{target_fy}E 前瞻 P/B 分位数（P25/P50/P75）"
@@ -277,7 +319,7 @@ def calculate_pb(inputs: dict[str, Any], forecast: dict[str, Any]) -> dict[str, 
         missing_items.extend(bridge_roll["missing_items"])
     if target_roll and target_roll["missing_items"]:
         missing_items.extend(target_roll["missing_items"])
-    if core_count < MIN_CORE_PEERS:
+    if core_count < MIN_CORE_PEERS and not (has_override and neutral_pb is not None):
         missing_items.append(f"有效核心同业不足 {MIN_CORE_PEERS} 家（当前 {core_count} 家）")
 
     neutral_tp = scenarios["neutral"]["target_price"]

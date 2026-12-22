@@ -64,7 +64,7 @@ class DcfAnalystTests(unittest.TestCase):
             self.assertEqual(result['bridge'],inputs['bridge'])
             self.assertTrue(all(v['capex_ratio']==.07 for v in result['cashflow'].values()))
             self.assertEqual(result['capex_references'][0]['title'],'资本开支计划')
-            self.assertTrue((Path(tmp)/'logs/dcf/capex_search.json').is_file())
+            self.assertTrue((Path(tmp)/'evidence/dcf/capex_search.json').is_file())
 
     def test_capex_research_retains_company_financial_forecast_tables(self):
         mcp=Mock()
@@ -114,7 +114,7 @@ class DcfAnalystTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             result = propose(spec, {'currency': inputs['currency'], 'financial_records': records},
                              mcp=mcp, run_dir=Path(tmp), model=FunctionModel(respond))
-            self.assertTrue((Path(tmp) / 'logs/dcf/bridge_1_response.json').is_file())
+            self.assertTrue((Path(tmp) / 'evidence/dcf/bridge_1_response.json').is_file())
         self.assertEqual(len(drafts), 2)
         self.assertEqual([call.args[1]['labelList'] for call in mcp.call.call_args_list], ['2025S1', '2024A'])
         self.assertEqual(result['bridge']['debt'], 5)
@@ -140,7 +140,7 @@ class DcfAnalystTests(unittest.TestCase):
 
         with TemporaryDirectory() as tmp:
             result = propose(spec, {'currency': inputs['currency']}, mcp=mcp, run_dir=Path(tmp), model=FunctionModel(respond))
-            log = load_json(Path(tmp) / 'logs/dcf/capex_search.json')
+            log = load_json(Path(tmp) / 'evidence/dcf/capex_search.json')
             self.assertIn('DCF草稿修正失败：RuntimeError', log['errors'])
         self.assertEqual(len(turns), 2)
         self.assertEqual(result['bridge'], dict(cash=5., restricted_cash=0., operating_cash=55 * 30 / 365,
@@ -163,7 +163,7 @@ class DcfAnalystTests(unittest.TestCase):
             run = Path(tmp)
             path = run / 'dcf_inputs.json'
             dump_json(path, inputs)
-            dump_json(run / 'logs/dcf/collected.json', {'financial_records': records})
+            dump_json(run / 'evidence/dcf/collected.json', {'financial_records': records})
             result = run_dcf(run)
             saved = load_json(path)
         self.assertEqual(result['status'], 'estimated')

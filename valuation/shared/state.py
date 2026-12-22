@@ -8,10 +8,14 @@ from valuation.shared.io import dump_json, load_json, logs_dir, safe_segment_fil
 
 
 STATE_NAME = "run_state.json"
+ITEM_STORE_VERSION = 3
 
 
 def load_state(run_dir: Path) -> dict[str, Any]:
-    return load_json(run_dir / STATE_NAME)
+    state = load_json(run_dir / STATE_NAME)
+    if state.get("item_store_version") != ITEM_STORE_VERSION:
+        raise ValueError("该目录使用旧版运行格式，不支持续跑或重建，请新建任务")
+    return state
 
 
 def save_state(run_dir: Path, state: dict[str, Any]) -> None:
@@ -31,6 +35,7 @@ def new_state(
 ) -> dict[str, Any]:
     state: dict[str, Any] = {
         "run_id": run_id,
+        "item_store_version": ITEM_STORE_VERSION,
         "ticker": ticker,
         "company": company,
         "dcf_enabled": dcf_enabled,

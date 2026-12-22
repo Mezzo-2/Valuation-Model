@@ -9,8 +9,8 @@ from pydantic_ai.models.test import TestModel
 from valuation.forecast.financial.earnings import Card, amounts, consolidate, forecast_lines, operating_history
 from valuation.forecast.financial.equity import build_pb_forecast
 from valuation.methods.pb.calculate import calculate_pb
-from valuation.report.workbook.financial import build_pb_workbook
-from valuation.report.workbook.financial_certify import _ExcelEvaluator, certify_pb_workbook
+from valuation.report.workbook.financial_sheets import build_pb_workbook
+from valuation.report.workbook.pb_checks import _ExcelEvaluator, certify_pb_workbook
 from valuation.research.contracts import SchemaError
 from valuation.research.items.gather import gather_financial
 from valuation.shared.io import dump_json, load_json
@@ -222,11 +222,11 @@ class FinancialEarningsTests(unittest.TestCase):
         self.assertEqual(_ExcelEvaluator(wb).eval_cell("收入预测", f"G{rows['归母净利润']}"), "-")
 
     def test_query_retries_only_transient_failures_and_caches_by_cutoff(self):
-        from valuation.research.financial_events import _query
+        from valuation.research.events import _query
         client = Mock()
         client.call.side_effect = [TimeoutError(), {"hits": [1]}, {"hits": [2]}, ValueError("字段错误")]
         args = client, "announcement", {"query": "息差"}, self.root, "q01"
-        with patch("valuation.research.financial_events.time.sleep") as sleep:
+        with patch("valuation.research.events.time.sleep") as sleep:
             self.assertEqual(_query(*args, "2026-12-15"), {"hits": [1]})
             self.assertEqual(_query(*args, "2026-12-15"), {"hits": [1]})
             self.assertEqual(_query(*args, "2026-12-16"), {"hits": [2]})
@@ -293,7 +293,8 @@ class FinancialEarningsTests(unittest.TestCase):
                 patch("valuation.report.research_dossier.analyst_agent.compile_dossier", side_effect=analyst) as writer, \
                 patch("valuation.research.split.collect.run_live_split", side_effect=fake_split), \
                 patch("valuation.research.split.history_agent.run_live_hist_fill", side_effect=fake_fill), \
-                patch("valuation.research.segment_research.brief_agent.run_live_brief", return_value={"ok": True}):
+                patch("valuation.research.segment_research.brief_agent.run_live_brief", return_value={"ok": True}), \
+                patch("valuation.methods.pe.peer_valuation.peer_agent.nominate_pb_peers", return_value=[]):
             _advance(self.root, state)
             writer.assert_called_once()
             self.assertEqual(state["selected_methods"], ["pb"])
@@ -302,7 +303,8 @@ class FinancialEarningsTests(unittest.TestCase):
             self.assertEqual(load_json(self.root / "earnings.json")["annual"]["2026"]["revenue_yi"], 100)
             _advance(self.root, state)
             self.assertEqual(build.call_count, 1)
-            (self.root / "drivers/合并营业收入.json").write_text("{}")
+            from valuation.shared.io import item_dir
+            (item_dir(self.root, "合并营业收入") / "forecast.json").write_text("{}")
             _advance(self.root, state)
             self.assertEqual(build.call_count, 2)
             self.assertEqual(state["gates"]["certify"], "PASS")
@@ -344,8 +346,8 @@ class ForecastRepairTests(unittest.TestCase):
         research = {"events": [], "quantified_adjustments": []}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "drivers").mkdir()
-            dump_json(root / "drivers" / "公允价值变动收益.json", {
+            from valuation.shared.io import item_dir
+            dump_json(item_dir(root, "公允价值变动收益") / "forecast.json", {
                 "version": "stale",
                 "card": Card(evidence=["历史"], assumptions=[], gap="无法确定未来").model_dump(),
             })
@@ -359,8 +361,18 @@ class ForecastRepairTests(unittest.TestCase):
                 self.assertEqual(calls.call_count, 2)
             fair = next(line for line in cards["lines"] if line["name"] == "公允价值变动收益")
             self.assertEqual(fair["values"], [32, 28, 22])
-            saved = load_json(root / "drivers" / "公允价值变动收益.json")
+            saved = load_json(item_dir(root, "公允价值变动收益") / "forecast.json")
             self.assertTrue(saved["card"]["assumptions"])
+            fair_path = item_dir(root, "公允价值变动收益") / "forecast.json"
+            fair_before = fair_path.read_bytes(), fair_path.stat().st_mtime_ns
+            (item_dir(root, "利息净收入") / "forecast.json").write_text("{}")
+            with patch("valuation.research.repair.StructuredStep.run", return_value=Card(
+                evidence=["历史"], assumptions=[dict(year=y, method="金额", value=v, reason="根据历史趋势估计未来水平")
+                                                for y, v in zip(history["years"], [110, 115, 120])])) as retry:
+                resumed = forecast_lines(inputs, history, research, root, model=TestModel())
+            self.assertEqual(retry.call_count, 1)
+            self.assertEqual(len(resumed["lines"]), 2)
+            self.assertEqual(fair_before, (fair_path.read_bytes(), fair_path.stat().st_mtime_ns))
             cards["lines"] = [line for line in cards["lines"] if line["name"] != "利息净收入"]
             cards["gaps"] = ["利息净收入：缺历史"]
             self.assertEqual(consolidate(cards, inputs)["annual"], {})

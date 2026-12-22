@@ -33,14 +33,15 @@ def simulated_valuation(run_dir: Path, state: dict) -> int:
     if ticker == "usSLOW" and fresh:
         time.sleep(30)
 
-    workbook = run_dir / "model.xlsx"
+    (run_dir / "deliverables").mkdir(parents=True, exist_ok=True)
+    workbook = run_dir / "deliverables" / "model.xlsx"
     workbook.write_bytes(b"simulated workbook")
-    (run_dir / "research_dossier.md").write_text("模拟底稿", encoding="utf-8")
-    dump_json(run_dir / "snapshot.json", {
+    (run_dir / "deliverables" / "research_dossier.md").write_text("模拟底稿", encoding="utf-8")
+    dump_json(run_dir / "deliverables" / "snapshot.json", {
         "ticker": ticker, "valuation": {"rating": "观察", "upside": -0.125},
         "dcf": {"status": "unavailable", "gaps": ["模拟 DCF 缺口"]},
     })
-    dump_json(run_dir / "certify.json", {"pass": True, "calc_fails": [], "format_fails": ["模拟格式告警"]})
+    dump_json(run_dir / "deliverables" / "certify.json", {"pass": True, "calc_fails": [], "format_fails": ["模拟格式告警"]})
     state.update(status="done", completed=[*state["completed"], "certify"], workbook=str(workbook))
     save_state(run_dir, state)
     return 0

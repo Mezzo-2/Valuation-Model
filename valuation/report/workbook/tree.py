@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from valuation.research.segment_split.split_plan import RESIDUAL_NAMES, is_residual_name
+from valuation.research.split.split_plan import RESIDUAL_NAMES, is_residual_name
 
 
 @dataclass

@@ -24,7 +24,7 @@ from valuation.forecast.corporate.markets import (
 )
 from valuation.report.workbook.market_config import (historical_rows, fee_rows, deductible_fees, assumption_rows, pnl_rows, operating_key, operating_margin_name, ratio_name, ratio_formula, foreign_pnl_formulas, pnl_notes, assumption_history_formula)
 
-from valuation.research.segment_research.methods import (
+from valuation.research.items.corporate_methods import (
     RATE_FIELDS,
     as_growth_rate,
     assume_unit,

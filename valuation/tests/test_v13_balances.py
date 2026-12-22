@@ -22,8 +22,8 @@ from valuation.forecast.financial.equity import (
 from valuation.forecast.financial.financials import _build_report_date_queries, _periods
 from valuation.methods.pb.calculate import calculate_pb, trading_multiple_basis
 from valuation.report.research_dossier.analyst_agent import AnalystDeps, _body_instructions, format_pack
-from valuation.report.workbook.financial import build_pb_workbook
-from valuation.report.workbook.financial_certify import _ExcelEvaluator, certify_pb_workbook
+from valuation.report.workbook.financial_sheets import build_pb_workbook
+from valuation.report.workbook.pb_checks import _ExcelEvaluator, certify_pb_workbook
 from valuation.report.workbook.pb_checks import recalc_gap
 from valuation.research.events import _query, merge_events
 from valuation.research.repair import StructuredStep
@@ -314,9 +314,10 @@ class OutputAndResearchTests(unittest.TestCase):
             root = Path(tmp)
             for name, payload in (
                 ("pb_inputs.json", inputs), ("pb_research.json", research),
-                ("pb_forecast.json", forecast), ("pb_results.json", results),
+                ("pb_results.json", results),
             ):
                 dump_json(root / name, payload)
+            dump_json(root / "pb_forecast.json", forecast)
             path = build_pb_workbook(root)
             wb = load_workbook(path)
             row = next(cell.row for cell in wb["总结"]["A"] if cell.value == "当期普通股P/B")

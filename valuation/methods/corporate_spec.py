@@ -6,10 +6,10 @@ from pathlib import Path
 from typing import Any
 
 from valuation.research.dossier_schema import SchemaError as CoverSchemaError, require_summary_notes
-from valuation.research.segment_split.schema import require_split
+from valuation.research.split.schema import require_split
 from valuation.research.contracts import SchemaError, require_consensus
-from valuation.shared.io import load_json, segment_artifact, spec_dir
-from valuation.research.segment_split.presentation import (
+from valuation.shared.io import item_dir, load_json, segment_artifact, spec_dir
+from valuation.research.split.presentation import (
     other_business,
     row_remark,
     source_files,
@@ -143,14 +143,16 @@ def load_spec(run_dir: Path, *, require_notes: bool = False, load_dcf: bool = Tr
     if empty_method:
         raise SystemExit("预测卡没有方法：" + "、".join(empty_method))
     split = adapt_split(split_notes, facts, forecasts)
-    cost = load_json(root / "cost_assumptions.json")
+    cost = load_json(item_dir(root, "cost") / "forecast.json")
     from valuation.shared.markets import is_foreign
     if is_foreign(facts):
         from valuation.forecast.corporate.operating_cost.schema import require_cost
         cost = require_cost(cost, facts)
     comps = load_json(root / "comps_spec.json")
-    from valuation.methods.pe.peer_valuation.judgment import resolve_model_pe
-    resolve_model_pe(comps)  # 新模式缺少有效判断时不得静默退回均值。
+    from valuation.methods.pe.peer_valuation.judgment import model_pe_errors
+    errors = model_pe_errors(comps, required=True)
+    if errors:
+        raise ValueError("；".join(errors))
     info_path = root / "company_info.json"
     spec = {
         "facts": facts,

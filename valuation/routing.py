@@ -2,22 +2,14 @@
 
 from __future__ import annotations
 
+from valuation.shared.io import evidence_dir
+
 import re
 from pathlib import Path
 from typing import Any
 
 from valuation.shared.io import dump_json, logs_dir
 from valuation.shared.markets import market_of
-
-# 已知保险主体子行业映射（用于区分寿险、财险与综合保险集团）
-_INSURANCE_SUBSECTOR_BY_CODE: dict[str, str] = {
-    "601628": "life_insurance",           # 中国人寿
-    "601336": "life_insurance",           # 新华保险
-    "601318": "comprehensive_insurance",  # 中国平安
-    "601601": "comprehensive_insurance",  # 中国太保
-    "601319": "comprehensive_insurance",  # 中国人保
-    "000627": "life_insurance",           # 天茂集团（国华人寿）
-}
 
 _BANK_L2_MAP: tuple[tuple[str, str], ...] = (
     ("国有大型银行", "state_owned_bank"),
@@ -160,8 +152,7 @@ def _extract_sw_levels(row: dict[str, Any]) -> tuple[str, str, str, str]:
 
 
 def _infer_insurance_subsector(code6: str, company: str, main_business: str) -> str:
-    if code6 in _INSURANCE_SUBSECTOR_BY_CODE:
-        return _INSURANCE_SUBSECTOR_BY_CODE[code6]
+    del code6
     text = f"{company} {main_business}"
     has_life = any(k in text for k in ("人寿", "寿险", "人身险"))
     has_pc = any(k in text for k in ("财险", "财产险", "产险"))
@@ -300,7 +291,7 @@ def classify_security(
         raise RoutingError(f"证券分类接口 get_stock_details 调用失败: {type(exc).__name__}: {exc}") from exc
 
     if run_dir is not None:
-        dump_json(logs_dir(run_dir) / "mcp" / "route_stock_details.json", raw)
+        dump_json(evidence_dir(run_dir) / "mcp" / "route_stock_details.json", raw)
 
     rows = _extract_rows(raw)
     matched = _match_stock_row(rows, ticker)
@@ -358,7 +349,7 @@ def _classify_listed_market(
     except Exception as exc:
         raise RoutingError(f"证券分类接口 get_stock_details 调用失败: {type(exc).__name__}: {exc}") from exc
     if run_dir is not None:
-        dump_json(logs_dir(run_dir) / "mcp" / "route_stock_details.json", raw)
+        dump_json(evidence_dir(run_dir) / "mcp" / "route_stock_details.json", raw)
     rows = _extract_rows(raw)
     row = _match_stock_row(rows, ticker)
     if row is None:

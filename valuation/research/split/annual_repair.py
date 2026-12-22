@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from valuation.shared.io import evidence_dir
+
 import re
 from pathlib import Path
 
@@ -12,14 +14,14 @@ from valuation.research.split.split_plan import (
     annual_parent_rows, has_company_residual, missing_parent_years, money_sum, official_row_amount, same_money,
 )
 from valuation.shared.env import build_chat_model
-from valuation.shared.io import dump_json, load_json, logs_dir
+from valuation.shared.io import dump_json, load_json, logs_dir, runtime_dir
 from valuation.research.repair import RepairRequest, fingerprint, repair_artifact
 
 MAPPING_READY = 75
 
 
 def mapping_proposal_path(run_dir: Path) -> Path:
-    return logs_dir(run_dir) / "repair" / "historical_fill" / "pending_mapping.json"
+    return runtime_dir(run_dir) / "repair" / "historical_fill" / "pending_mapping.json"
 
 
 def propose_annual_mapping(run_dir: Path, facts: dict, plan: dict, official: dict, gaps: dict,
@@ -64,7 +66,7 @@ def _issuer_disclosures(run_dir: Path, facts: dict, hits: list[dict]) -> dict:
     cutoff = str(facts.get("as_of") or "")[:10]
     issuer_hits = [hit for hit in hits if hit.get("institution") in {company, facts.get("company")}]
     # The DCF announcement tool is already scoped to the issuer's full code.
-    dcf = logs_dir(run_dir) / "dcf"
+    dcf = evidence_dir(run_dir) / "dcf"
     code = str(facts.get("full_code") or facts.get("ticker") or "").casefold()
     for path in sorted(dcf.glob("*_response.json")):
         try:

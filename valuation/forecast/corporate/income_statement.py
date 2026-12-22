@@ -2,7 +2,7 @@
 from __future__ import annotations
 from valuation.shared.markets import is_foreign
 from valuation.forecast.corporate.markets import foreign_pnl, safe_ratio
-from valuation.research.segment_research.methods import roll_segment
+from valuation.research.items.corporate_methods import roll_segment
 
 def _income_at(income, name, index):
     values=income.get(name) or []

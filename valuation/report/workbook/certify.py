@@ -14,7 +14,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.worksheet.worksheet import Worksheet
 
 from valuation.financial_data.subjects import fs_label
-from valuation.research.segment_research.methods import formula_errors, method_spec
+from valuation.research.items.corporate_methods import formula_errors, method_spec
 from valuation.research.contracts import t_recon
 from valuation.report.workbook.anchors import (
     CellAnchor,

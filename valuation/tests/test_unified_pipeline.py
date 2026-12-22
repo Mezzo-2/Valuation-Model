@@ -75,8 +75,8 @@ class IdentityAndFxTests(unittest.TestCase):
         self.assertAlmostEqual(factor, 7.8)
 
     def test_usd_hkd_workbook_converts_pb_and_target_price_once(self):
-        from valuation.report.workbook.financial import build_pb_workbook
-        from valuation.report.workbook.financial_certify import certify_pb_workbook
+        from valuation.report.workbook.financial_sheets import build_pb_workbook
+        from valuation.report.workbook.pb_checks import certify_pb_workbook
         from valuation.methods.pb.calculate import calculate_pb
         from valuation.shared.io import dump_json
 
@@ -408,7 +408,7 @@ class SupplementEstimateTests(unittest.TestCase):
             root = Path(directory)
             dump_json(root / "facts.json", facts)
             dump_json(root / "split_plan.json", {"official_parents": names, "segments": segments})
-            dump_json(root / "logs/evidence/split_pack.json", {"official_segments": {"rows": rows}})
+            dump_json(root / "evidence/split/split_pack.json", {"official_segments": {"rows": rows}})
             with patch("valuation.research.split.history_agent.build_chat_model"), patch(
                 "valuation.research.split.history_agent.ComeinClient",
             ) as mcp, patch("valuation.research.split.history_agent._run_search_turn") as search_turn, patch(

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from valuation.shared.io import evidence_dir
+
 import json
 import re
 from collections import Counter
@@ -43,7 +45,9 @@ HISTORY_TOLERANCE = Decimal("0.0001")
 
 
 class Calculation(BaseModel):
-    operation: Literal["sum", "difference", "product", "quotient"]
+    operation: Literal["sum", "difference", "product", "quotient"] = Field(
+        description="运算类型：sum 求和、difference 首项减其余项、product 相乘、quotient 两项相除"
+    )
     operands: list[str | float] = Field(
         min_length=1, description="按算式顺序填原始行 ID、公司营收 TOTAL、同年最终业务 SEG:名称，或数值常量"
     )
@@ -133,35 +137,22 @@ class HistFillDeps:
 def _search_instructions(ctx: RunContext[HistFillDeps]) -> str:
     deps = ctx.deps
     return (
-        f"你为{deps.label}补齐历史分部收入。候选分部：{deps.plan_names}。"
-        f"进门 MCP 分部行：{_official_text(deps)}。还可检索 {deps.searches_left} 次。"
-        "先用进门 MCP 已返回的同年同口径分部行和已有材料。"
-        "只通过进门 MCP 补查仍缺的年份、子项或可比口径。材料足够回填时即停搜。"
-        "分部间收入抵消会改变各分部金额，统一使用接口的收入口径。"
+        f"你负责为 {deps.label} 补齐历史分部收入缺口（剩余检索次数：{deps.searches_left}）。\n"
+        f"候选分部：{deps.plan_names}；已披露分部行：{_official_text(deps)}。\n"
+        "任务：仅针对目前仍缺历史年份、缺失子项或存在口径断层的部分发起检索；"
+        "若现有材料已足够完成逐年对账，立即将 stop 设为 true。涉及分部间抵消时，统一以接口对外收入口径为准。"
     )
 
 
 def _fill_instructions(ctx: RunContext[HistFillDeps]) -> str:
     deps = ctx.deps
     return (
-        f"你负责{deps.label}最终分部及各历史年营业收入（{deps.amount_unit}）。"
-        "拆分名单是候选。结合历史证据决定最终分部，可以保留、改名、归并或细分。"
-        "提交参与预测且互不重复的业务行，并为每行填写展示用 parent（独立行可留空）。"
-        "父项作为子项的小计时，父项不再单独作为业务行。公司收入与已列业务有差额时，由你决定归属并填写。"
-        "逐年填 amount、quality、why，说明来源、统计范围、分类判断和估算方法。"
-        "历史依据来自进门 MCP。若有同年同业务范围的分部原始行，沿用接口收入口径和金额。"
-        "接口给出抵消分部间收入后的对外收入时，沿用这组分部值。对外收入与含分部间收入的集团合计可能相同，逐年对账时保持各分部口径一致。"
-        "缺少同口径原始行时，用进门 MCP 材料补足。已有同口径的重列数可补缺失年度。"
-        "直接披露用 calculation 的 sum 引用一条同年原始行，改名沿用同一行时在 why 说明。"
-        "归并、差额、占比或量价推算用 calculation 提交可复算的算式。"
-        "operands 可用原始行 ID、当年公司收入 TOTAL、同年最终分部 SEG:名称或数值常量。"
-        "按运算顺序填 operands，difference 为首项减其余项，quotient 为两项相除。"
-        "跨年引用时用算式及 why 说明调整。来源币种不同须说明转换。"
-        "明确可比的父项小计可在 subtotals 里引用源行，并列出承接它的业务。"
-        "口径调整后同步更新涉及的业务及其他，逐年与公司营业收入对账。"
-        "剩余缺口可结合旧口径金额、历史份额、已知子项或量价推算。"
-        "split_logic 说明最终分部和历史口径调整，other_note 说明其他的来源或构成。"
-        "source_documents 只列实际采用的进门 MCP 检索资料，标题和日期与检索结果一致。"
+        f"你负责确认 {deps.label} 参与预测的最终分部名单，并回填各历史年营业收入（单位：{deps.amount_unit}）。\n"
+        "核心规则：\n"
+        "1. 对账一致：每年各分部收入之和必须严格等于公司营业收入；若同年存在同口径年报原始行，直接沿用接口对外收入口径与金额，标记「直接披露」并用 calculation(sum) 引用该原始行 ID（改名沿用同一行时在 why 说明）。\n"
+        "2. 独立互不重叠：父项作为子项小计时，不再作为独立业务行提交（可在 subtotals 中记录小计校验）；每条业务行填写展示用 parent（独立行可留空）；总收入与具名分部的差额归入「其他」或相应调整项。\n"
+        "3. 缺口处理：缺少同口径原始行时，优先用重列数据或研报实际数据（标记「有据可查」）；仍缺时结合旧口径占比、已知子项或量价进行合理「推算」或「倒推」，在 why 中写清出处、币种转换与算法。\n"
+        "4. 算式与来源：归并、差额、占比或量价推算须在 calculation 中提交可复算算式；split_logic 说明最终分部与口径调整，other_note 说明「其他」构成；source_documents 仅列实际采信的检索资料（标题与日期须与检索结果一致）。"
     )
 
 
@@ -192,7 +183,7 @@ def run_live_hist_fill(run_dir: Path) -> dict:
     plan = load_json(plan_path)
     segs = plan.get("segments") or []
     official = _load_official(run_dir, facts)
-    split_pack_path = logs_dir(run_dir) / "evidence" / "split_pack.json"
+    split_pack_path = evidence_dir(run_dir) / "split" / "split_pack.json"
     split_pack = load_json(split_pack_path) if split_pack_path.is_file() else {}
     hist = list(facts["hist_periods"])
     parents = list(plan["official_parents"])
@@ -202,7 +193,7 @@ def run_live_hist_fill(run_dir: Path) -> dict:
     if mapping_path.is_file():
         mapping_hints = read_annual_parent_mapping(mapping_path, str(facts.get("ticker") or ""))
     history_gaps = missing_parent_years(rows, hist, parents)
-    log_root = logs_dir(run_dir) / "mcp"
+    log_root = evidence_dir(run_dir) / "mcp"
     calls: list[dict[str, Any]] = []
     with ExitStack() as stack:
         search = None
@@ -242,7 +233,7 @@ def run_live_hist_fill(run_dir: Path) -> dict:
 
     hits = [*deps.prior_hits, *deps.hits]
     dump_json(log_root / "hist_fill_raw.json", draft.model_dump())
-    dump_json(logs_dir(run_dir) / "evidence" / "hist_fill_pack.json", {
+    dump_json(evidence_dir(run_dir) / "split" / "hist_fill_pack.json", {
         "company": deps.company,
         "ticker": deps.ticker,
         "as_of": datetime.now().isoformat(timespec="seconds"),
@@ -516,7 +507,7 @@ def hist_errors(deps: HistFillDeps, draft: HistFill) -> list[str]:
 def _load_official(run_dir: Path, facts: dict) -> dict[str, Any]:
     from valuation.research.split.collect import _fetch_official, _parse_official
 
-    pack_path = logs_dir(run_dir) / "evidence" / "split_pack.json"
+    pack_path = evidence_dir(run_dir) / "split" / "split_pack.json"
     if pack_path.is_file():
         pack = load_json(pack_path)
         official = pack.get("official_segments") or {}
@@ -525,7 +516,7 @@ def _load_official(run_dir: Path, facts: dict) -> dict[str, Any]:
                 from valuation.financial_data.research_view import statement_official
                 official, _ = statement_official(facts)
             if official["rows"] and not any(row.get("publish_date") for row in official["rows"]):
-                raw_path = logs_dir(run_dir) / "mcp" / "get_main_business_segments.json"
+                raw_path = evidence_dir(run_dir) / "mcp" / "get_main_business_segments.json"
                 if raw_path.is_file():
                     dated = _parse_official(load_json(raw_path), official.get("item_classify") or "按产品")
                     dates = {
@@ -540,7 +531,7 @@ def _load_official(run_dir: Path, facts: dict) -> dict[str, Any]:
     ticker = str(facts.get("ticker") or "")
     years = [str(period)[:4] for period in facts.get("hist_periods") or []]
     resolved = official_full_code(ticker, str(facts.get("full_code") or ""))
-    log_root = logs_dir(run_dir) / "mcp"
+    log_root = evidence_dir(run_dir) / "mcp"
     log_root.mkdir(parents=True, exist_ok=True)
     calls: list[dict[str, Any]] = []
     with ComeinClient() as mcp:

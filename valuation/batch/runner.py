@@ -18,8 +18,8 @@ from time import monotonic
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from valuation.shared.io import BATCH_OUTPUT_DIR, PROJECT_ROOT, dossier_path, dump_json, load_json
-from valuation.shared.state import STATE_NAME, load_state
+from valuation.shared.io import BATCH_OUTPUT_DIR, PROJECT_ROOT, artifacts_dir, dossier_path, dump_json, load_json, resolve_run_path
+from valuation.shared.state import ITEM_STORE_VERSION, STATE_NAME, load_state
 
 DEFAULT_CASES = Path(__file__).with_name("cases.json")
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -138,17 +138,17 @@ def verified_result(batch_dir: Path, run_dir: Path, ticker: str) -> dict:
     state = load_state(run_dir)
     if state.get("ticker") != ticker or state.get("status") != "done" or "certify" not in state.get("completed", []):
         raise ValueError("运行状态未确认该股票已完成验表")
-    certify_path = run_dir / "certify.json"
+    certify_path = artifacts_dir(run_dir) / "certify.json"
     certify = load_json(certify_path)
     if certify.get("pass") is not True or certify.get("calc_fails") != []:
         raise ValueError("计算验表未通过，请查看 certify.json")
-    workbook = Path(state["workbook"]).resolve()
-    if workbook.parent != run_dir or workbook.suffix != ".xlsx":
+    workbook = resolve_run_path(run_dir, state["workbook"])
+    if workbook.parent != artifacts_dir(run_dir).resolve() or workbook.suffix != ".xlsx":
         raise ValueError("工作簿路径与当前运行目录不匹配")
     for artifact in (workbook, dossier_path(run_dir)):
         if not artifact.is_file() or artifact.stat().st_size == 0:
             raise ValueError(f"缺少有效产物 {artifact.name}")
-    snapshot = load_json(run_dir / "snapshot.json")
+    snapshot = load_json(artifacts_dir(run_dir) / "snapshot.json")
     if state.get("business_type") == "financial" or snapshot.get("method") == "pb":
         if snapshot.get("ticker") != ticker:
             raise ValueError("P/B 估值快照股票代码不匹配")
@@ -289,13 +289,15 @@ def main(argv: list[str] | None = None) -> int:
             if not re.fullmatch(r"\d{8}_\d{6}_[0-9a-f]{8}", args.resume):
                 raise ValueError("无效的批次 ID")
             batch_dir = BATCH_OUTPUT_DIR / args.resume
+            if load_json(batch_dir / "cases.json").get("item_store_version") != ITEM_STORE_VERSION:
+                raise ValueError("该批次使用旧版运行格式，请新建批次")
             cases = load_cases(batch_dir / "cases.json")
         else:
             cases = load_cases(args.cases or DEFAULT_CASES)
             batch_id = datetime.now(SHANGHAI).strftime("%Y%m%d_%H%M%S") + "_" + uuid4().hex[:8]
             batch_dir = BATCH_OUTPUT_DIR / batch_id
             batch_dir.mkdir(parents=True)
-            dump_json(batch_dir / "cases.json", {"cases": cases})
+            dump_json(batch_dir / "cases.json", {"cases": cases, "item_store_version": ITEM_STORE_VERSION})
 
         with (batch_dir / ".lock").open("a") as lock:
             try:

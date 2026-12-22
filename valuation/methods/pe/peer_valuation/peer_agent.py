@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from valuation.shared.io import evidence_dir
+
 import json
 import re
 from collections.abc import Callable
@@ -99,6 +101,7 @@ class ClassifyDeps:
     ticker: str
     filled: list[dict[str, Any]]
     y1: str
+    metric: Literal["pe", "pb"] = "pe"
     verbose: bool = True
     operating: dict = field(default_factory=dict)
     briefs_text: str = ""
@@ -131,15 +134,14 @@ class ClassifyDeps:
 def _nominate_instructions(ctx: RunContext[NominateDeps]) -> str:
     deps = ctx.deps
     from valuation.shared.markets import is_foreign, market_of
-    preference = (f"优先业务相近的{'美股' if market_of(deps.facts) == 'US' else '港股'}，其他市场作为补充。\n"
-                  if is_foreign(deps.facts) else "优先业务相近、卖方覆盖会够的 A 股；港美股可以作补充。\n")
+    preference = (f"优先业务相近的{'美股' if market_of(deps.facts) == 'US' else '港股'}，其他市场作为补充。"
+                  if is_foreign(deps.facts) else "优先业务相近、卖方覆盖充分的 A 股，港美股作为补充。")
     return (
-        f"你在为{deps.label}找可比公司。提名同业。\n"
-        f"还可选股 {deps.screens_left} 次、检索 {deps.searches_left} 次。材料够了就停。\n"
-        + preference +
-        "港股代码用hk加五位数字，美股用us加代码，日股用jpn加四位数字；market填写实际上市市场，不能把日股当成港股。\n"
-        "screen_peers 的 concept 用短词，例如 服务器、电子制造。\n"
-        "交出 8 到 12 个候选：公司名、代码、为何可比。PE 由代码填。"
+        f"你正在为 {deps.label} 筛选可比同业公司（剩余选股 {deps.screens_left} 次、检索 {deps.searches_left} 次）。\n"
+        f"选股优先序：{preference}\n"
+        "请通过 screen_peers（使用简洁行业词，如“服务器”“医疗器械”）与 search_research 收集 8-12 家业务最相近的候选公司，"
+        "填写公司全称、带明确市场前缀的证券代码（港股 hk+5位、美股 us+代码、日股 jpn+4位、A股 6位；market 填实际上市市场）及一句核心可比理由。"
+        "倍数由代码自动填充，材料足够即可停止。"
     )
 
 
@@ -197,23 +199,37 @@ def search_research(
 
 def _classify_instructions(ctx: RunContext[ClassifyDeps]) -> str:
     deps = ctx.deps
+    if deps.metric == "pb":
+        return (
+            f"你是 {deps.label} 的金融估值分析师，负责确定核心同业池并独立评估本公司 {deps.y1} 的合理目标 P/B"
+            f"（剩余补查 {deps.searches_left} 次、展开 {deps.reads_left} 次）。\n"
+            "\n【核心同业池筛选】\n"
+            "1. 仅可从已填表中具备有效前瞻或当期 P/B（pb_y1）的候选中挑选，不补造证券身份或 P/B；"
+            "若业务模式或上市市场差异过大导致不可比，应予排除并在 rationale 说明。\n"
+            "2. 坚持“先业务、后财务”：业务可比的高/低倍数同业均可留在核心池中"
+            "（备注用一至两句写业务可比点、ROE/资产质量差异及 P/B 水平），但留池不代表等权定价。\n"
+            "\n【独立 P/B 定价（填入 model_pe 字段，表示合理目标 P/B）】\n"
+            "1. 结合本公司 ROE/ROTE 盈利水平、资产质量与拨备覆盖、资本充足率及股东综合回报（派息+回购），"
+            "在核心同业 ROE-P/B 分布中独立定位合理目标 P/B（中位数/均值仅作分布参照，须正面论证溢价或折价逻辑，切忌机械套用中位数或按现价倒推）。\n"
+            "2. 如有重大疑点可调用 search_valuation_research 与 read_valuation_research 核实，model_pe_sources 仅填实际展开的 ref。\n"
+            "3. model_pe_reason 以【估值依据】开头，用一至两句精炼概括目标 P/B、主要参照同业及核心 ROE/回报溢价或折价依据；"
+            "详细的样本取舍写入 rationale。"
+        )
     return (
-        f"你是{deps.label}的估值分析师，选择核心同业并独立给出合理PE。预测首年是{deps.y1}。\n"
-        "核心池只能选已填表中有 pe_y1 的公司，至少 4 家；不能补造证券身份或PE。\n"
-        f"pe_y1来自接口最新预测年，展示为{deps.y1} PE；财年或盈利口径明确冲突时不得用于定价，元数据缺失不能当作已确认一致。\n"
-        "证券身份以接口返回的公司名称和代码为准，提名理由不能覆盖证券身份；名称代码错配时不能入池。\n"
-        "先按业务再看财务。高低倍数都可以保留在核心池，但留在池中不意味着其倍数必须等权参与定价。\n"
-        "备注统一用一至两句写业务可比点、主要差异及当年PE水平；不要重复接口名称、字段名或缺少元数据等通用说明。\n"
-        "小样本可以保留。覆盖不够写缺口，核心池只放业务可比的名字。\n"
-        "model_pe是本公司合理的基础PE。先指出主要参考哪些同业和估值区间，再结合本公司增长质量、利润率、商业模式、现金回报及风险说明定位。\n"
-        "均值、中位数仅作分布参考，不能默认采用，也不能为了压低估值而机械删除高倍数。合理PE可以接近统计值，但必须有针对本公司的依据。\n"
-        "异常倍数可能与低基数、亏损恢复、一次性损益或增长预期有关；原因须核实，未核实时只能表述为可能性。历史和预测、季度累计和全年不能混比。\n"
-        f"可按需检索 {deps.searches_left} 次、展开 {deps.reads_left} 次。重点补查主要参照和重大疑点，已有材料够用即可停止。\n"
-        "补查材料中的关键数字或异常成因须用read_valuation_research展开核实，model_pe_sources只填实际已读且影响判断的ref。\n"
-        "model_pe_reason 以【估值依据】开头，写本次采用的基础PE和主要定价参照。"
-        "用一至两句交代本公司哪项具体经营或盈利差异使倍数高于、低于或接近参照。"
-        "详细样本取舍、取数过程和资料缺口放rationale。\n"
-        "只判断一个基础PE，情景系数由原模板计算。不能为了贴近现价或得到买入评级倒推PE。"
+        f"你是 {deps.label} 的估值分析师，负责确定核心同业池并独立评估本公司 {deps.y1} 的合理基础 PE"
+        f"（剩余补查 {deps.searches_left} 次、展开 {deps.reads_left} 次）。\n"
+        "\n【核心同业池筛选（至少 4 家）】\n"
+        "1. 仅可从已填表中具备有效预测首年 PE（pe_y1）的候选中挑选，不补造证券身份或 PE；"
+        "若存在财年/盈利口径严重冲突或名称代码错配，应予排除并在 rationale 说明。\n"
+        "2. 坚持“先业务、后财务”：业务可比的高/低倍数公司均可留在核心池中"
+        "（备注用一至两句写业务可比点、主要差异及当年 PE 水平），但留池不代表等权定价；样本有限时说明缺口即可。\n"
+        "\n【独立估值定价（model_pe）】\n"
+        "1. 结合本公司盈利增速、利润率、商业模式壁垒、现金流回报及风险特征，在核心同业 PE 分布区间中独立定位合理的基础 PE"
+        "（均值/中位数仅作分布参照，须正面论证高于、低于或接近参照的业务依据，切忌机械套用均值或按现价倒推；情景系数由后续模板计算）。\n"
+        "2. 遇到异常高/低倍数时，可调用 search_valuation_research 与 read_valuation_research 核实成因"
+        "（如低基数、亏损恢复或一次性损益，未核实须表述为可能性）；model_pe_sources 仅填实际展开且影响判断的文献 ref。\n"
+        "3. model_pe_reason 以【估值依据】开头，用一至两句精炼概括基础 PE、主要参照同业及核心溢价/折价逻辑；"
+        "详细的样本取舍与核实过程写入 rationale。"
     )
 
 
@@ -260,7 +276,7 @@ def _valuation_hits_view(hits: list[dict]) -> list[dict]:
 def run_live_peers(run_dir: Path) -> tuple[dict, dict]:
     facts = load_json(spec_dir(run_dir) / "facts.json")
     operating = load_operating_context(run_dir, facts)
-    log_root = logs_dir(run_dir) / "mcp"
+    log_root = evidence_dir(run_dir) / "mcp"
     log_root.mkdir(parents=True, exist_ok=True)
     calls: list[dict[str, Any]] = []
     chat = build_chat_model()
@@ -460,21 +476,23 @@ def _nominate_user(deps: NominateDeps) -> str:
 
 
 def _classify_user(deps: ClassifyDeps, hint: str) -> str:
-    usable = [item for item in deps.filled if item.get("pe_y1") is not None]
+    key = "pb_y1" if deps.metric == "pb" else "pe_y1"
+    label = "P/B" if deps.metric == "pb" else "PE"
+    usable = [item for item in deps.filled if item.get(key) is not None]
     text = (
         "本公司经营预测（金额、期间及来源按原记录，比例为小数）：\n"
         f"{json.dumps(deps.operating, ensure_ascii=False)}\n"
         f"已有分部研究：\n{deps.briefs_text}\n"
-        f"预测首年 {deps.y1}。有 pe_y1 的才能进核心池，下面这些可用：\n"
+        f"预测首年 {deps.y1}。有 {key} 的才能进核心池，下面这些可用：\n"
         f"{json.dumps(usable, ensure_ascii=False)}\n"
         "其余候选：\n"
-        f"{json.dumps([item for item in deps.filled if item.get('pe_y1') is None], ensure_ascii=False)}\n"
-        "核心至少 4 家。先按业务再看财务；不进核心须写业务或财务理由。覆盖不够写缺口。\n"
+        f"{json.dumps([item for item in deps.filled if item.get(key) is None], ensure_ascii=False)}\n"
+        "先按业务再看财务；不进核心须写业务或财务理由。覆盖不够写缺口。\n"
     )
-    pes = [float(item["pe_y1"]) for item in usable]
-    if pes:
-        text += "全部可用候选的统计背景（不是选定核心池的统计，也不是目标PE）：\n"
-        text += json.dumps({"mean": mean(pes), "median": median(pes), "min": min(pes), "max": max(pes)}, ensure_ascii=False) + "\n"
+    vals = [float(item[key]) for item in usable]
+    if vals:
+        text += f"全部可用候选的统计背景（不是选定核心池的统计，也不是目标{label}）：\n"
+        text += json.dumps({"mean": mean(vals), "median": median(vals), "min": min(vals), "max": max(vals)}, ensure_ascii=False) + "\n"
     if deps.seed_hits:
         text += "提名阶段已有检索线索，可按ref展开核实：\n" + json.dumps(_valuation_hits_view(deps.seed_hits), ensure_ascii=False) + "\n"
     if hint:
@@ -649,3 +667,206 @@ def _peek(text: str) -> str:
     cleaned = re.sub(r"<[^>]+>", " ", text)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned[:PEEK]
+
+
+def _format_pb_peer_ticker(raw_ticker: str, market: str | None) -> str:
+    """将提名代码规范化为带市场后缀的标准代码（如 02888.HK、601398.SH、C.US），跳过不支持的市场。"""
+    from valuation.routing import canonical_a_full_code
+
+    text = str(raw_ticker or "").strip()
+    if not text:
+        return ""
+    mkt = str(market or "").strip().upper()
+    low = text.lower()
+    if mkt in {"JP", "OTHER"} or low.startswith("jpn"):
+        return ""
+    if mkt == "HK" or low.startswith("hk") or text.upper().endswith((".HK", ".XHKG")):
+        digits = re.sub(r"\D", "", text)
+        return f"{digits.zfill(5)}.HK" if digits else ""
+    if mkt == "US" or (low.startswith("us") and len(text) > 2 and text[2].isalpha()) or text.upper().endswith((".US", ".NYSE", ".NASDAQ")):
+        sym = re.sub(r"^(?i:us)", "", text)
+        sym = re.sub(r"(?i)\.(US|NYSE|NASDAQ)$", "", sym).strip().upper()
+        return f"{sym}.US" if sym and re.fullmatch(r"[A-Z][A-Z0-9.\-]*", sym) else ""
+    digits = re.sub(r"\D", "", text)
+    if len(digits) == 6:
+        return canonical_a_full_code(digits)
+    if mkt == "A":
+        return canonical_a_full_code(text)
+    return ""
+
+
+def nominate_pb_peers(
+    facts: dict[str, Any],
+    *,
+    run_dir: Path | None = None,
+    mcp: Any = None,
+    model: Any = None,
+) -> list[tuple[str, str]]:
+    """复用 nominate_agent 为金融企业动态提名可比同业（按上市市场与业务模式）。"""
+    from contextlib import ExitStack
+    from valuation.shared.markets import same_issuer_code
+
+    calls: list[dict[str, Any]] = []
+    log_root = (evidence_dir(run_dir) / "mcp") if run_dir is not None else None
+    if log_root is not None:
+        log_root.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as stack:
+        live_mcp = mcp if mcp is not None else (stack.enter_context(ComeinClient()) if model is None else None)
+        search_fn = _mcp_typed_search(live_mcp, calls, log_root) if (live_mcp is not None and log_root is not None) else (lambda *a, **k: [])
+        screen_fn = _screen_fn(live_mcp, calls, log_root) if (live_mcp is not None and log_root is not None) else (lambda _c: [])
+        sector = str(facts.get("subsector") or facts.get("sector") or "金融")
+        deps = NominateDeps(
+            company=str(facts.get("company") or ""),
+            ticker=str(facts.get("ticker") or ""),
+            facts=facts,
+            briefs_text=f"金融行业分类：{sector}",
+            search=search_fn,
+            screen=screen_fn,
+            max_searches=2 if live_mcp is not None else 0,
+            max_screens=2 if live_mcp is not None else 0,
+            run_dir=run_dir,
+        )
+        chat = model or build_chat_model()
+        nominated = _run_nominate(deps, chat)
+    if log_root is not None:
+        dump_json(log_root / "pb_peer_nominate_raw.json", nominated.model_dump())
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    subject = str(facts.get("ticker") or "")
+    for item in nominated.candidates:
+        code = _format_pb_peer_ticker(item.ticker, item.market)
+        if not code or code in seen or same_issuer_code(code, subject):
+            continue
+        seen.add(code)
+        out.append((code, item.name.strip() or code))
+    return out
+
+
+def run_live_pb_peers(
+    inputs: dict[str, Any],
+    forecast: dict[str, Any],
+    *,
+    run_dir: Path | None = None,
+    mcp: Any = None,
+    model: Any = None,
+) -> dict[str, Any] | None:
+    """复用 classify_agent(metric='pb') 对金融企业独立给出目标 P/B 并写入 target_pb_override。"""
+    from contextlib import ExitStack
+    from valuation.shared.io import runtime_dir
+
+    input_peers_by_ticker = {
+        str(p.get("ticker") or ""): p
+        for p in (inputs.get("peers") or [])
+        if isinstance(p, dict) and p.get("ticker")
+    }
+    raw_peers = forecast.get("peers") or inputs.get("peers") or []
+    filled: list[dict[str, Any]] = []
+    for row in raw_peers:
+        if not isinstance(row, dict):
+            continue
+        ticker = str(row.get("ticker") or "")
+        inp_peer = input_peers_by_ticker.get(ticker) or {}
+        inp_market = inp_peer.get("market") or {}
+        pb = None
+        pb_basis = ""
+        if row.get("eligible") is not False:
+            pb = row.get("forward_pb")
+            if pb is None:
+                price = row.get("price")
+                fwd_bvps = row.get("forward_bvps")
+                try:
+                    if price is not None and fwd_bvps is not None and float(price) > 0 and float(fwd_bvps) > 0:
+                        pb = float(price) / float(fwd_bvps)
+                except (TypeError, ValueError):
+                    pb = None
+            if pb is not None:
+                pb_basis = "前瞻P/B"
+        if pb is None:
+            pb = row.get("current_pb") or row.get("actual_pb") or inp_market.get("quote_pb")
+            if pb is None:
+                price = row.get("price") or inp_market.get("price")
+                q_bvps = inp_market.get("quote_bvps")
+                try:
+                    if price is not None and q_bvps is not None and float(price) > 0 and float(q_bvps) > 0:
+                        pb = float(price) / float(q_bvps)
+                except (TypeError, ValueError):
+                    pb = None
+            if pb is not None:
+                pb_basis = "行情当期P/B"
+        if pb is None:
+            continue
+        try:
+            pb_val = float(pb)
+        except (TypeError, ValueError):
+            continue
+        if pb_val <= 0:
+            continue
+        inp_annuals = inp_peer.get("historical_annual") or []
+        roe = row.get("roe") or row.get("forward_roe") or (inp_annuals[-1].get("roe") if inp_annuals else None)
+        filled.append({
+            "ticker": ticker,
+            "name": str(row.get("name") or ticker),
+            "pb_y1": round(pb_val, 4),
+            "current_pb": row.get("current_pb") or row.get("actual_pb") or inp_market.get("quote_pb"),
+            "forward_pb": round(pb_val, 4),
+            "pb_basis": pb_basis,
+            "roe": roe,
+            "market": row.get("market") or inp_market.get("currency"),
+        })
+    if len(filled) < 2:
+        return None
+
+    sec = inputs.get("security") or {}
+    fy_map = forecast.get("yearly_forecast") or {}
+    years_list = forecast.get("years") or [
+        {"year": yr, **(spec if isinstance(spec, dict) else {})}
+        for yr, spec in sorted(fy_map.items())
+    ]
+    y1 = str(forecast.get("target_fiscal_year") or (years_list[0].get("year") if years_list else "预测首年"))
+    operating = {
+        "sector": sec.get("sector"),
+        "subsector": sec.get("subsector"),
+        "market": sec.get("market"),
+        "years": years_list,
+    }
+    cache_path = (runtime_dir(run_dir) / "pb_peer_judgment.json") if run_dir is not None else None
+    if cache_path is not None and cache_path.is_file():
+        cached = load_json(cache_path)
+        if cached.get("value") and cached.get("basis"):
+            return cached
+
+    calls: list[dict[str, Any]] = []
+    log_root = (evidence_dir(run_dir) / "mcp") if run_dir is not None else None
+    with ExitStack() as stack:
+        live_mcp = mcp if mcp is not None else (stack.enter_context(ComeinClient()) if (model is None and log_root is not None) else None)
+        search_fn = _mcp_typed_search(live_mcp, calls, log_root) if (live_mcp is not None and log_root is not None) else None
+        deps = ClassifyDeps(
+            company=str(sec.get("company") or ""),
+            ticker=str(sec.get("ticker") or ""),
+            filled=filled,
+            y1=y1,
+            metric="pb",
+            operating=operating,
+            briefs_text="",
+            search=search_fn,
+            max_searches=2 if search_fn else 0,
+            max_reads=2 if search_fn else 0,
+            run_dir=run_dir,
+        )
+        chat = model or build_chat_model()
+        prompt = _classify_user(deps, "") + "\n最终只提交 ClassifyDraft；model_pe 填写独立判断的合理目标 P/B，model_pe_reason 以【估值依据】开头。"
+        result = classify_agent.run_sync(prompt, deps=deps, model=chat)
+    draft = result.output
+    val = float(draft.model_pe)
+    if val <= 0:
+        return None
+    out = {
+        "value": round(val, 4),
+        "basis": draft.model_pe_reason.strip(),
+        "event_refs": list(draft.model_pe_sources or []),
+        "core": [item.model_dump() for item in draft.core],
+        "rationale": draft.rationale,
+    }
+    if cache_path is not None:
+        dump_json(cache_path, out)
+    return out

@@ -28,8 +28,8 @@ class ImportBoundaryTests(unittest.TestCase):
                     "valuation.segment_split", "valuation.segment_research", "valuation.operating_cost",
                     "valuation.peer_valuation", "valuation.historical_financials", "valuation.research_dossier",
                 )
-                if not module.startswith("valuation.research.segment_split."):
-                    forbidden += ("valuation.research.segment_split.collect", "valuation.research.segment_split.split_agent")
+                forbidden += ("valuation.research.segment_split", "valuation.research.financial_events",
+                              "valuation.research.segment_research.methods")
                 if module.startswith("valuation.methods.pb."):
                     forbidden += ("valuation.methods.pe", "valuation.methods.dcf", "valuation.forecast.corporate")
                 if module.startswith(("valuation.methods.pe.", "valuation.methods.dcf.")):

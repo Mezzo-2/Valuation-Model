@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from valuation.shared.io import evidence_dir
+
 import re
 from datetime import datetime
 from decimal import Decimal
@@ -19,7 +21,7 @@ from valuation.financial_data.subjects import (
     SOURCE_RANK,
     ZERO_IF_ABSENT,
 )
-from valuation.shared.io import dump_json, logs_dir
+from valuation.shared.io import dump_json, logs_dir, runtime_dir
 from valuation.comein.comein import ComeinClient
 
 _UNIT = re.compile(
@@ -41,8 +43,8 @@ def fetch_facts(run_dir: Path, *, ticker: str, company: str, dcf: bool = False,
 
     market_type = market_of(ticker)
     code = canonical_code(ticker)
-    directory = logs_dir(run_dir)
-    prior = directory / "financial_data" / "as_of.json"
+    directory = evidence_dir(run_dir)
+    prior = runtime_dir(run_dir) / "financial_data" / "as_of.json"
     from valuation.shared.io import load_json
     as_of = load_json(prior)["date"] if prior.is_file() else datetime.now().date().isoformat()
     dump_json(prior, {"date": as_of})

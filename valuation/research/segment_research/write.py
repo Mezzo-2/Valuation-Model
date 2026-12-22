@@ -27,7 +27,7 @@ def main() -> int:
     card = run_live_research(run_dir, segment, reuse_search=args.reuse_search)
     print(
         f"segment_research: {segment} method={card.get('method')} "
-        f"notes={root / f'forecast_notes_{segment}.json'}"
+        f"item={segment}"
     )
     return 0
 

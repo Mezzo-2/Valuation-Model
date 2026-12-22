@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from valuation.shared.io import evidence_dir
+
 import re
 import time
 
@@ -355,7 +357,7 @@ def run_pb_research(
     latest_interim = pb_inputs.get("latest_interim") or {}
     latest_report_date = str(latest_interim.get("report_date") or "")
 
-    log_root = logs_dir(run_dir) / "mcp" / "pb_research"
+    log_root = evidence_dir(run_dir) / "mcp" / "pb_research"
     log_root.mkdir(parents=True, exist_ok=True)
 
     queries = _sector_research_queries(company, sector, target_fy)

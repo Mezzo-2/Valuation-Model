@@ -29,8 +29,8 @@ class ResumeTests(unittest.TestCase):
                   "valuation_date": "2026-12-18"}
         with TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "drivers").mkdir()
-            dump_json(root / "drivers" / "公允价值变动收益.json", {
+            from valuation.shared.io import item_dir
+            dump_json(item_dir(root, "公允价值变动收益") / "forecast.json", {
                 "version": "old-gap",
                 "card": Card(evidence=["2025A"], assumptions=[], gap="无法确定未来").model_dump(),
             })
@@ -41,6 +41,48 @@ class ResumeTests(unittest.TestCase):
             cards = forecast_lines(inputs, history, {"events": [], "quantified_adjustments": []}, root, model=model)
             self.assertEqual(cards["lines"][0]["values"], [31, 26, 20])
             self.assertFalse(cards["gaps"])
+            card_path = item_dir(root, "公允价值变动收益") / "forecast.json"
+            before = card_path.read_bytes(), card_path.stat().st_mtime_ns
+            with patch("valuation.forecast.financial.earnings._ask_model", side_effect=AssertionError("不能重跑已完成项")):
+                resumed = forecast_lines(inputs, history, {"events": [], "quantified_adjustments": []}, root, model=model)
+            self.assertEqual(resumed["lines"][0]["values"], [31, 26, 20])
+            self.assertEqual(before, (card_path.read_bytes(), card_path.stat().st_mtime_ns))
+            self.assertFalse((root / "drivers").exists())
+
+    def test_old_run_rejected_before_lock_or_state_write(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            dump_json(root / "run_state.json", {"run_id": "old", "ticker": "600036"})
+            before = (root / "run_state.json").read_bytes()
+            with self.assertRaises(SystemExit):
+                cli.main(["--resume", str(root)])
+            self.assertEqual(before, (root / "run_state.json").read_bytes())
+            self.assertFalse((root / "logs").exists())
+
+    def test_item_paths_are_contained_and_names_do_not_collide(self):
+        from valuation.shared.io import item_dir
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = [item_dir(root, name) for name in ("../业务", "业务", "业务/甲", "业务／甲")]
+            self.assertEqual(len(set(paths)), len(paths))
+            self.assertTrue(all(path.resolve().is_relative_to(root.resolve()) for path in paths))
+            self.assertTrue(item_dir(root, "总行").name.startswith("总行__"))
+            self.assertTrue(item_dir(root, "营业成本").name.startswith("营业成本__"))
+
+    def test_deliverable_paths_survive_moving_run_directory(self):
+        from valuation.shared.io import relative_run_path, resolve_run_path
+        with TemporaryDirectory() as directory:
+            parent = Path(directory)
+            old = parent / "old"
+            workbook = old / "deliverables" / "model.xlsx"
+            workbook.parent.mkdir(parents=True)
+            workbook.write_bytes(b"workbook")
+            relative = relative_run_path(old, workbook)
+            new = parent / "new"
+            old.rename(new)
+            self.assertEqual(resolve_run_path(new, relative).read_bytes(), b"workbook")
+            with self.assertRaises(ValueError):
+                resolve_run_path(new, "../outside.xlsx")
     def test_pre_routing_checkpoint_reaches_pe_with_original_stage_keys(self):
         with TemporaryDirectory() as directory:
             run_dir = Path(directory).resolve()
@@ -71,7 +113,7 @@ class ResumeTests(unittest.TestCase):
         for module in corporate_stages.STAGE_MODULES.values():
             self.assertTrue(module.startswith("valuation."))
             self.assertIsNotNone(importlib.util.find_spec(module))
-        for module in ("valuation", "valuation.research.segment_split", "valuation.methods.dcf.write", "valuation.batch"):
+        for module in ("valuation", "valuation.research.split", "valuation.methods.dcf.write", "valuation.batch"):
             with self.subTest(module=module):
                 result = subprocess.run(
                     [sys.executable, "-m", module, "--help"],

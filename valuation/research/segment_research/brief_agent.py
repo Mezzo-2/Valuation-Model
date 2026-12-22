@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from valuation.shared.io import evidence_dir
+
 import json
 import re
 from collections.abc import Callable
@@ -18,7 +20,7 @@ from valuation.comein.comein import ComeinClient
 from valuation.research.agent_tools import _mcp_typed_search
 from valuation.research.contracts import SchemaError
 from valuation.research.agent_tools import _log, _log_messages
-from valuation.research.segment_split.split_plan import is_residual_name
+from valuation.research.split.split_plan import is_residual_name
 from valuation.shared.env import build_chat_model
 from valuation.shared.io import dump_json, load_json, logs_dir, safe_segment_filename, segment_artifact, spec_dir
 from valuation.research.repair import RepairRequest, capture_draft, fingerprint, is_output_error, output_error_details, repair_artifact
@@ -151,48 +153,36 @@ def _brief_instructions(ctx: RunContext[BriefDeps]) -> str:
     deps = ctx.deps
     rev = "；".join(f"{year}={amount}" for year, amount in deps.notes_revenue.items()) or "无"
     others = "、".join(deps.sibling_names) or "无"
-    if deps.is_residual or deps.max_searches <= 2:
-        budget_note = (
-            f"还可检索 {deps.searches_left} 次、展开阅读 {deps.reads_left} 条命中。"
-            "本分部为残差或未单列收口项，最多检索 1-2 次确认是否有补充业务构成说明即可；若无直接材料可立即停止检索并整理已有事实。\n"
-        )
-    else:
-        budget_note = (
-            f"还可检索 {deps.searches_left} 次、展开阅读 {deps.reads_left} 条命中。"
-            "按分部信息缺口检索。若只有公司总量、还没有本分部的数值预测，"
-            "可用‘分业务收入/盈利预测表/Smart Hardware revenue’等不同词组专项补搜；"
-            "较旧的分部预测可以保留作情景参照，并用最新实际检验。"
-            "优先展开可能影响判断的原片段；确认近期实际、主要分部预测及反方材料后再停。\n"
-        )
+    residual_note = (
+        "注：本项为残差或未单列收口项，最多检索 1-2 次确认构成即可；若无直接材料可立即停止检索并整理已有事实。\n"
+        if (deps.is_residual or deps.max_searches <= 2) else ""
+    )
     return (
-        f"你在为{deps.label}做分部研究，资料截止日为{deps.as_of or '本次建模日'}。"
-        "你的工作是多角度检索、辨别和筛选，预测数字留给下一步分析师。\n"
-        "分轮检索：第一轮最多发两条查询，分别寻找最近已实现的分部数据和分部预测；"
-        "看到结果后再判断缺什么、哪里冲突，下一轮才补搜纪要、点评或外资材料。"
-        "每轮最多两条 search_research，不要在首轮一次发完四类查询。"
-        "每次查询聚焦一个问题，变化关键词、时间和资料类型；结果重复或不对口径时及时换问法。"
-        "可以查盈利预测表里的分部出货和单价，也要留意最新季度/半年实际。\n"
-        + budget_note +
-        f"历史分部收入（用于建模）：{rev}。各年取数方式：{json.dumps(deps.notes_quality, ensure_ascii=False)}。\n"
-        "只有确有同口径实际披露的数据可列为已实现事实。模型重估的历史收入用作分析背景，注明是推算值。\n"
-        f"公司还有这些分部，写到它们时说清不是「{deps.segment}」：{others}。\n"
-        "筛选时优先看是否真是本分部、指标和单位是否同口径、资料日期是否仍适用。"
-        "行业总量、公司总量、其他分部和旧预测可以留下作背景，但不要冒充本分部的当前证据。"
-        "同一指标有不同说法时保留主要分歧并说明取舍，不要重复罗列近似摘录。"
-        "关键数字、份额或争议观点如果要进入 key_findings，先用 read_research_hit 展开原片段核对上下文。\n"
-        "facts 只放已实现；sellside 只放点名机构对本分部给出明确数值的预测，"
-        "无数值的机构观点和行业总量要另作背景；"
-        "event_timeline 按事件发生日整理。"
-        "季度、半年收入如有同比，要在对应 facts 的 yoy 字段保留，方便下一步推算剩余期间。"
-        "key_findings 用少量句子告诉下一步分析师哪些材料最有用、为什么；"
-        "excluded 写最容易误用的材料及原因；gaps 写仍缺什么。"
+        f"你是 {deps.label} 的研究助理（资料截止日：{deps.as_of or '本次建模日'}，"
+        f"剩余检索 {deps.searches_left} 次、展开原文 {deps.reads_left} 次）。\n"
+        "你的职责是从多维度检索、辨别口径并整理结构化研究笔记，为下一步分析师建立预测模型提供扎实素材（具体预测留给下一步）。\n"
+        "\n【通用研究焦点（按标的所属行业与科目性质自主聚焦对应指标）】\n"
+        "1. 最新经营进度：最近完整年度及最新中报/季报已实现的收入、规模/量、价格/费率/利差或成本率及同比变化；\n"
+        "2. 核心驱动与机构预期：主流卖方对该业务/科目的具体数值预测、背后的驱动假设及主要分歧；\n"
+        "3. 边际变化与催化事件：可能引发未来 1-3 年增速加速、放缓或盈利拐点的关键行业与公司事件。\n"
+        + residual_note +
+        f"历史建模收入：{rev}（各年取数方式：{json.dumps(deps.notes_quality, ensure_ascii=False)}）。"
+        f"公司其余业务/科目（提及时须区分，勿混作「{deps.segment}」）：{others}。\n"
+        "\n【工作准则】\n"
+        "1. 循序渐进：先搜近期实际与核心预测，审阅返回片段后再按信息缺口变换关键词与资料类型补搜。"
+        "关键数字、份额或争议观点进入 key_findings 前，先用 read_research_hit 展开核对上下文。\n"
+        "2. 严格分类：\n"
+        "   - facts：仅放同口径已实现事实（推算的历史收入仅作背景并注明推算；季度/半年数据若有同比须保留在 yoy 字段）；\n"
+        "   - sellside：仅放明确点名机构且对本项给出具体数值的预测（行业总量、公司总量与旧预测可作背景，勿冒充本项当前证据）；\n"
+        "   - event_timeline：按发生日记录影响趋势的关键事件；\n"
+        "   - key_findings / excluded / gaps：精炼总结最有用的判断依据、最易误用被排除的材料及仍缺的关键信息。"
     )
 
 
 brief_agent = Agent(
     output_type=ResearchBrief,
     deps_type=BriefDeps,
-    retries={"tools": 0, "output": 1},
+    retries={"tools": 2, "output": 1},
     instructions=_brief_instructions,
 )
 
@@ -288,7 +278,7 @@ def run_live_brief(run_dir: Path, segment: str, *, reuse_search: bool = False) -
         for year in hist
         if (notes_seg.get("historical_revenue") or {}).get(year) is not None
     }
-    log_root = logs_dir(run_dir) / "mcp"
+    log_root = evidence_dir(run_dir) / "mcp"
     log_root.mkdir(parents=True, exist_ok=True)
     calls: list[dict[str, Any]] = []
     start = _start_from_hist(hist)
@@ -323,8 +313,7 @@ def run_live_brief(run_dir: Path, segment: str, *, reuse_search: bool = False) -
     dump_json(log_root / f"research_brief_raw_{safe_seg}.json", draft.model_dump())
     brief = _brief_payload(deps, draft)
     brief["input_fingerprint"] = _brief_input_version(facts, notes_seg, deps.sibling_names)
-    dump_json(logs_dir(run_dir) / "evidence" / f"research_brief_{safe_seg}.json", brief)
-    dump_json(spec_dir(run_dir) / f"research_brief_{safe_seg}.json", brief)
+    dump_json(segment_artifact(spec_dir(run_dir), "research_brief", segment), brief)
     return brief
 
 
@@ -479,16 +468,7 @@ def load_cached_brief(run_dir: Path, segment: str, facts: dict, notes_seg: dict,
         return None
     siblings = [item["name"] for item in notes.get("final_segments", []) if item.get("name") and item["name"] != segment]
     expected = _brief_input_version(facts, notes_seg, siblings)
-    if "input_fingerprint" in brief:
-        return brief if brief["input_fingerprint"] == expected else None
-    # The legacy brief records locked revenues and dates but has no version of the notes.
-    source_dates = [str(facts.get("as_of") or ""), str(notes.get("ts") or "")]
-    if (all(source_dates) and str(brief.get("ts") or "") >= max(source_dates)
-            and brief.get("hist_periods") == facts.get("hist_periods")
-            and brief.get("forecast_periods") == facts.get("forecast_periods")
-            and brief.get("notes_revenue") == notes_seg.get("historical_revenue")):
-        return brief
-    return None
+    return brief if brief.get("input_fingerprint") == expected else None
 
 
 def format_brief_for_forecast(brief: dict[str, Any]) -> str:

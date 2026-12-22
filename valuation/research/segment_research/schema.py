@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from valuation.research.segment_research.methods import (
+from valuation.research.items.corporate_methods import (
     FORECAST_FIELDS,
     FX_METHODS,
     GROW_FROM_LAST,
@@ -17,7 +17,7 @@ from valuation.research.segment_research.methods import (
     identity_errors,
 )
 from valuation.research.contracts import FALLBACK_METHOD, METHODS, SchemaError, canonical_method, t_recon
-from valuation.research.segment_split.split_plan import is_residual_name
+from valuation.research.split.split_plan import is_residual_name
 
 METHOD_PICK_RULES = (
     "残差用收入增速法。其他分部按材料的解释力和口径选择方法，不因出现量、价、订单等关键词就强制选复杂方法。"

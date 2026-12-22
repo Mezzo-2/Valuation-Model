@@ -22,7 +22,8 @@ def main() -> int:
         limit = (result.get("brief") or {}).get("limit") or "；".join(result.get("errors") or [])
         raise SystemExit(f"成本研究未通过：{limit}")
     card = result["forecast"]["card"]
-    print(f"operating_cost: wrote {root / 'cost_assumptions.json'}")
+    from valuation.shared.io import item_dir
+    print(f"operating_cost: wrote {item_dir(root, 'cost') / 'forecast.json'}")
     gm = card.get("gross_margin") or {}
     print("  合并毛利率 " + " ".join(f"{year}={gm[year]:.2%}" for year in card.get("forecast_periods") or [] if year in gm))
     return 0

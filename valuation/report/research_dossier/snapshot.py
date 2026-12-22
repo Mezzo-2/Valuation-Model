@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from valuation.shared.io import evidence_dir
+
 from pathlib import Path
 from statistics import median
 from typing import Any
 
-from valuation.research.segment_research.methods import roll_segment
+from valuation.research.items.corporate_methods import roll_segment
 from valuation.forecast.corporate.operating import _pnl_roll
 from valuation.methods.pe.peer_valuation.judgment import resolve_model_pe
 from valuation.shared.houses import (
@@ -16,7 +18,7 @@ from valuation.shared.houses import (
     report_title,
     short_house_name,
 )
-from valuation.shared.io import dump_json, load_json, logs_dir, spec_dir
+from valuation.shared.io import artifacts_dir, dump_json, load_json, logs_dir, spec_dir
 from valuation.methods.corporate_spec import load_spec
 from valuation.financial_data.fiscal import target_forecast_period
 from valuation.shared.markets import is_foreign
@@ -29,7 +31,7 @@ RATING_CUTOFF = 0.15
 def build_snapshot(run_dir: Path) -> dict[str, Any]:
     spec = load_spec(run_dir, require_notes=False)
     snap = snapshot_from_spec(spec, run_dir=run_dir)
-    dump_json(spec_dir(run_dir) / "snapshot.json", snap)
+    dump_json(artifacts_dir(run_dir) / "snapshot.json", snap)
     return snap
 
 
@@ -107,7 +109,7 @@ def snapshot_from_spec(spec: dict, *, run_dir: Path | None = None) -> dict[str, 
 
 
 def load_snapshot(run_dir: Path) -> dict[str, Any]:
-    path = spec_dir(run_dir) / "snapshot.json"
+    path = artifacts_dir(run_dir) / "snapshot.json"
     if path.exists():
         return load_json(path)
     return build_snapshot(run_dir)
@@ -424,7 +426,7 @@ def _hit_catalog(run_dir: Path | None) -> list[dict[str, str]]:
     if run_dir is None:
         return []
     rows: list[dict[str, str]] = []
-    root = logs_dir(run_dir) / "mcp"
+    root = evidence_dir(run_dir) / "mcp"
     if not root.is_dir():
         return []
     for path in sorted(root.glob("research_hits_*.json")):

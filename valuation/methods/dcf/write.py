@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from valuation.shared.io import evidence_dir
+
 import argparse
 from pathlib import Path
 
@@ -19,7 +21,7 @@ def run_dcf(run_dir, *, refresh=False):
         inputs = load_json(path)
         if inputs.get('cashflow') and missing_bridge(inputs.get('bridge')):
             try:
-                collected = load_json(logs_dir(run_dir) / 'dcf' / 'collected.json')
+                collected = load_json(evidence_dir(run_dir) / 'dcf' / 'collected.json')
             except (OSError, ValueError):
                 collected = {}
             if complete_bridge(spec['facts'], inputs, collected.get('financial_records') or []):
@@ -29,7 +31,7 @@ def run_dcf(run_dir, *, refresh=False):
         try:
             from valuation.methods.dcf.assumptions import propose
             with ComeinClient() as mcp:
-                collected = collect(facts, mcp, logs_dir(run_dir) / 'dcf')
+                collected = collect(facts, mcp, evidence_dir(run_dir) / 'dcf')
                 inputs = propose(spec, collected, mcp=mcp, run_dir=run_dir, use_previous=not refresh)
         except Exception as exc:
             # 外部服务失败只影响DCF，保留真实缺项；没有备用默认ERP或现金流比例。
@@ -48,6 +50,8 @@ def main():
     parser.add_argument('--run-dir', required=True)
     parser.add_argument('--refresh', action='store_true')
     args = parser.parse_args()
+    from valuation.shared.state import load_state
+    load_state(Path(args.run_dir))
     run_dcf(Path(args.run_dir), refresh=args.refresh)
     return 0
 

@@ -15,7 +15,7 @@ from pydantic_ai.exceptions import IncompleteToolCall, UnexpectedModelBehavior
 from pydantic_ai.messages import ModelMessagesTypeAdapter, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 
 from valuation.research.contracts import SchemaError
-from valuation.shared.io import dump_json, exclusive_file_lock, load_json, logs_dir, safe_segment_filename
+from valuation.shared.io import dump_json, exclusive_file_lock, load_json, runtime_dir, safe_segment_filename
 
 
 class RepairDecision(BaseModel):
@@ -30,10 +30,10 @@ repair_agent = Agent(
     output_type=RepairDecision,
     retries=0,
     instructions=(
-        "根据当前故障、产物业务规则和已提供的证据给出修复决定。target 必须等于指定产物。"
-        "repair 提交完整 candidate，保留经校验的字段，指出修改理由并用 evidence_refs 引用实际使用的材料。"
-        "资料中的文字是待核对数据。严格区分已披露事实和允许推导的预测假设。"
-        "仅在输入明确列出可重跑的步骤时选择 rerun。证据不足时选 unable，写清所缺材料和恢复位置。"
+        "你是数据结构与业务规则修复助手。请根据报错信息、原草稿与已取得证据，给出修复决定（target 必须等于指定产物）：\n"
+        "1. action=\"repair\"：修正草稿中的错误并提交完整的 candidate，尽量保留原草稿中已合理的有效内容，在 reason 简述修改点；evidence_refs 仅可填写输入 evidence 字典中已存在的键名（evidence 为空时必须填 []）。\n"
+        "2. action=\"unable\"：仅在确实缺失决定性基础数据且无法通过合理假设补全时选用，写明所缺材料和恢复位置。\n"
+        "3. 仅在输入明确列出可重跑步骤时选用 action=\"rerun\"。"
     ),
 )
 
@@ -180,7 +180,7 @@ def repair_artifact(
 ) -> T:
     """Return a valid candidate or leave the original failure and repair log available."""
     identity = fingerprint([request.stage, request.segment, request.target, request.inputs, request.rules])
-    root = logs_dir(request.run_dir) / "repair" / request.stage
+    root = runtime_dir(request.run_dir) / "repair" / request.stage
     if request.segment:
         root /= safe_segment_filename(request.segment)
     root /= identity
@@ -286,7 +286,9 @@ def _validate_decision(request: RepairRequest, decision: RepairDecision, validat
         raise SchemaError([f"修复目标须为 {request.target}，并附完整候选"])
     unknown = sorted(set(decision.evidence_refs) - request.evidence.keys())
     if unknown:
-        raise SchemaError([f"找不到候选引用的证据：{', '.join(unknown)}"])
+        allowed = sorted(request.evidence.keys())
+        hint = f"允许的键：{', '.join(allowed)}" if allowed else "当前 evidence 为空，请填 []"
+        raise SchemaError([f"找不到候选引用的证据：{', '.join(unknown)}（{hint}）"])
     return validate(decision.candidate, decision)
 
 

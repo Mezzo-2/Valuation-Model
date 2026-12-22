@@ -29,7 +29,8 @@ def main() -> int:
 
     out = dossier_path(run_dir, facts["company"])
     if (run_dir / "financial_data" / "evidence.json").is_file():
-        markdown += "\n\n[历史财报补证与来源](financial_data/evidence.json)\n"
+        markdown += "\n\n[历史财报补证与来源](../financial_data/evidence.json)\n"
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(markdown, encoding="utf-8")
     dump_json(spec_dir(run_dir) / "summary_notes.json", notes)
     print(f"research_dossier: {out}")

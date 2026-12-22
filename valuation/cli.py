@@ -12,6 +12,7 @@ from valuation.shared.io import (
     exclusive_file_lock,
     find_run_in_output,
     logs_dir,
+    runtime_dir,
 )
 from valuation.shared.state import load_state, new_state, save_state
 
@@ -40,7 +41,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--annual-parent-mapping", type=Path, help="读入有披露依据的年度分部映射 JSON（仅 PE 流程）")
     parser.add_argument("--rebuild-only", action="store_true")
     methods = parser.add_mutually_exclusive_group()
-    methods.add_argument("--with-dcf", action="store_true", help="为旧任务启用DCF并重跑后续阶段（仅 PE 流程）")
+    methods.add_argument("--with-dcf", action="store_true", help="为已有任务启用 DCF 并重跑后续阶段（仅 PE 流程）")
     methods.add_argument("--pe-only", action="store_true", help="仅保留原PE模型（仅 PE 流程）")
     return parser
 
@@ -97,6 +98,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.resume:
         run_dir = _find_run(args.resume)
+        try:
+            load_state(run_dir)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
     else:
         if not (args.ticker and args.name):
             parser.error("需要同时提供 --ticker 与 --name")
@@ -106,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"run_id={run_id}")
         print(f"run_dir={run_dir}")
 
-    with exclusive_file_lock(logs_dir(run_dir) / ".pipeline.lock"):
+    with exclusive_file_lock(runtime_dir(run_dir) / "run.lock"):
         if args.resume:
             state = load_state(run_dir)
         else:
@@ -133,8 +138,6 @@ def main(argv: list[str] | None = None) -> int:
         financial = state.get("business_type") == "financial"
         if args.resume and args.method != "auto" and args.method != ("pb" if financial else "pe"):
             parser.error("续跑不能切换已有财务口径，请新建任务")
-        if state.get("workflow") == "pb" and not state.get("business_type"):
-            parser.error("旧金融任务缺少经营预测，请新建任务")
         if financial:
             state["dcf_enabled"] = False
         save_state(run_dir, state)

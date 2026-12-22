@@ -130,7 +130,9 @@ class ResearchDossierTests(unittest.TestCase):
 
     def test_brief_context_uses_existing_sources_without_new_ledger(self):
         with tempfile.TemporaryDirectory() as root:
-            path = Path(root) / "research_brief_业务A.json"
+            from valuation.shared.io import segment_artifact
+            path = segment_artifact(Path(root), "research_brief", "业务A")
+            path.parent.mkdir(parents=True)
             path.write_text(
                 json.dumps(
                     {
@@ -174,7 +176,10 @@ class ResearchDossierTests(unittest.TestCase):
     def test_small_current_segment_with_large_forecast_increment_is_included(self):
         with tempfile.TemporaryDirectory() as root:
             for name in ("核心", "成熟", "新增", "其他"):
-                (Path(root) / f"research_brief_{name}.json").write_text("{}", encoding="utf-8")
+                from valuation.shared.io import segment_artifact
+                path = segment_artifact(Path(root), "research_brief", name)
+                path.parent.mkdir(parents=True)
+                path.write_text("{}", encoding="utf-8")
             snapshot = {
                 "core_segments": ["核心"],
                 "last_actual": "2025A",

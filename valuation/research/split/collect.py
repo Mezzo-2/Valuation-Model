@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from valuation.shared.io import evidence_dir
+
 from datetime import datetime
 from decimal import Decimal
 from itertools import combinations
@@ -12,7 +14,7 @@ from valuation.research.split.split_agent import SplitAgentDeps, run_revenue_spl
 from valuation.research.split.split_plan import (
     RESIDUAL_NAMES, missing_parent_years, money_sum, read_annual_parent_mapping, require_split_plan,
 )
-from valuation.shared.io import OUTPUT_DIR, dump_json, load_json, logs_dir, spec_dir
+from valuation.shared.io import SMOKE_OUTPUT_DIR, dump_json, load_json, logs_dir, spec_dir
 from valuation.comein.comein import ComeinClient
 from valuation.shared.cli import run_dir_arg
 from valuation.financial_data.fetch import parse_amount
@@ -38,7 +40,7 @@ def run_live_split(run_dir: Path) -> dict[str, Any]:
     fcst = list(facts["forecast_periods"])
     revenue = list(facts["income"]["营业收入"])
     years = [period[:4] for period in hist]
-    log_root = logs_dir(run_dir) / "mcp"
+    log_root = evidence_dir(run_dir) / "mcp"
     calls: list[dict[str, Any]] = []
     as_of = datetime.now().isoformat(timespec="seconds")
     mapping_path = spec_dir(run_dir) / "annual_parent_mapping.json"
@@ -103,7 +105,7 @@ def run_live_split(run_dir: Path) -> dict[str, Any]:
             "numbers_out_of_scope": "不填历史金额、不填预测数字",
         },
     }
-    dump_json(logs_dir(run_dir) / "evidence" / "split_pack.json", pack)
+    dump_json(evidence_dir(run_dir) / "split" / "split_pack.json", pack)
     dump_json(logs_dir(run_dir) / "search_log.json", calls)
     dump_json(log_root / "split_calls.json", calls)
     return pack
@@ -129,9 +131,9 @@ def run_split_smoke(
     years = [str(last - 2), str(last - 1), str(last)]
     forecast_years = [str(last + 1), str(last + 2), str(last + 3)]
     resolved = official_full_code(ticker, full_code)
-    root = out_dir or (OUTPUT_DIR / "smoke" / ticker)
+    root = out_dir or (SMOKE_OUTPUT_DIR / ticker)
     root.mkdir(parents=True, exist_ok=True)
-    log_root = root / "logs" / "mcp"
+    log_root = evidence_dir(root) / "mcp"
     log_root.mkdir(parents=True, exist_ok=True)
     calls: list[dict[str, Any]] = []
     as_of = now.isoformat(timespec="seconds")
@@ -176,7 +178,7 @@ def run_split_smoke(
         "vector_hits": vector_hits,
         "plan_path": str(plan_path),
     }
-    dump_json(root / "logs" / "evidence" / "split_pack.json", pack)
+    dump_json(evidence_dir(root) / "split" / "split_pack.json", pack)
     dump_json(root / "logs" / "search_log.json", calls)
     return pack
 

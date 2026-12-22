@@ -1,6 +1,8 @@
 """公共财报请求、证券匹配与估值截止日过滤。"""
 from __future__ import annotations
 
+from valuation.shared.io import evidence_dir
+
 import re
 from datetime import date
 from pathlib import Path
@@ -129,7 +131,7 @@ def fetch_statements(mcp, run_dir: Path, ticker: str, as_of: str, *, queries=Non
         "searchData": search,
         "catalog_version": CATALOG_VERSION,
     }
-    directory = logs_dir(run_dir) / "financial_data"
+    directory = evidence_dir(run_dir) / "financial_data"
     try:
         payload = request(mcp, "company_finance_search", {k: v for k, v in args.items() if k != "catalog_version"},
                           directory, as_of)

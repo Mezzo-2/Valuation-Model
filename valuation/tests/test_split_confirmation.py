@@ -9,7 +9,7 @@ from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 
 from valuation.research.contracts import SchemaError
-from valuation.research.segment_split.split_agent import (
+from valuation.research.split.split_agent import (
     SplitPlan,
     SegmentPick,
     SplitAgentDeps,
@@ -17,7 +17,7 @@ from valuation.research.segment_split.split_agent import (
     query_errors,
     run_revenue_split,
 )
-from valuation.research.segment_split.split_plan import validate_split_plan
+from valuation.research.split.split_plan import validate_split_plan
 
 
 def make_deps(**overrides) -> SplitAgentDeps:

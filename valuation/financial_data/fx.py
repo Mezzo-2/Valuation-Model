@@ -1,6 +1,8 @@
 """估值币种转换：进门 CFETS 中间价，财务原值不换币。"""
 from __future__ import annotations
 
+from valuation.shared.io import evidence_dir
+
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -135,7 +137,7 @@ def ensure_valuation_fx(run_dir: Path, *, required: bool = True) -> dict | None:
             raise ValueError("财务币种或交易币种未确认")
         load_env()
         with ComeinClient() as mcp:
-            fx = fetch_valuation_fx(mcp, base, quote, as_of, logs_dir(run_dir)/"mcp")
+            fx = fetch_valuation_fx(mcp, base, quote, as_of, evidence_dir(run_dir) / "mcp")
     except Exception as exc:
         reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
         dump_json(path, facts)

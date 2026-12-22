@@ -15,10 +15,10 @@ from valuation.forecast.corporate.operating_cost.schema import FORECAST_KEYS
 from valuation.research.segment_research.brief_agent import _brief_input_version, run_live_brief
 from valuation.research.segment_research.forecast_agent import _forecast_input_version, run_live_forecast
 from valuation.research.segment_research.schema import require_forecast
-from valuation.research.segment_split.annual_repair import MAPPING_READY, mapping_proposal_path, propose_annual_mapping
-from valuation.research.segment_split.schema import REVENUE_SCOPE
+from valuation.research.split.annual_repair import MAPPING_READY, mapping_proposal_path, propose_annual_mapping
+from valuation.research.split.schema import REVENUE_SCOPE
 from valuation.research.contracts import SchemaError
-from valuation.shared.io import dump_json, load_json
+from valuation.shared.io import item_dir, dump_json, load_json
 from valuation.shared.state import load_state, new_state, save_state
 
 
@@ -58,7 +58,7 @@ class ArtifactRepairTests(unittest.TestCase):
             result = run_live_forecast(self.root, "业务甲", {})
         self.assertEqual(calls, ["generate", "generate", "repair"])
         self.assertEqual(result["final_forecast"], valid["final_forecast"])
-        [repair] = (self.root / "logs/repair").rglob("attempt_1.json")
+        [repair] = (self.root / "work/runtime/repair").rglob("attempt_1.json")
         record = load_json(repair)
         self.assertIn("final_forecast", record["material"]["failed_output"]["parts"])
         self.assertEqual(record["status"], "accepted")
@@ -77,7 +77,7 @@ class ArtifactRepairTests(unittest.TestCase):
         with patch("valuation.research.segment_research.forecast_agent.build_chat_model", return_value=FunctionModel(model)):
             result = run_live_forecast(self.root, "业务甲", {})
         self.assertEqual(result["final_forecast"], valid["final_forecast"])
-        self.assertFalse((self.root / "logs/repair").exists())
+        self.assertFalse((self.root / "work/runtime/repair").exists())
 
     def test_brief_repairs_real_output_shape_and_writes_both_copies(self):
         payload = {"facts": [], "sellside": [], "event_timeline": [], "key_findings": [],
@@ -102,12 +102,13 @@ class ArtifactRepairTests(unittest.TestCase):
         self.assertEqual(actions, ["generate", "generate", "repair", "repair"])
         self.assertEqual(brief["excluded"], ["行业总量，排除"])
         self.assertEqual(brief["gaps"], [])
-        self.assertEqual(load_json(self.root / "research_brief_业务甲.json"), brief)
-        self.assertEqual(load_json(self.root / "logs/evidence/research_brief_业务甲.json"), brief)
-        [failure] = (self.root / "logs/repair").rglob("latest_failure.json")
+        from valuation.shared.io import segment_artifact
+        self.assertEqual(load_json(segment_artifact(self.root, "research_brief", "业务甲")), brief)
+        self.assertFalse((self.root / "logs/evidence/research_brief_业务甲.json").exists())
+        [failure] = (self.root / "work/runtime/repair").rglob("latest_failure.json")
         self.assertEqual(load_json(failure)["draft"], payload)
         self.assertEqual(len(load_json(failure)["original_responses"]), 2)
-        [first] = (self.root / "logs/repair").rglob("attempt_1.json")
+        [first] = (self.root / "work/runtime/repair").rglob("attempt_1.json")
         self.assertEqual(load_json(first)["status"], "rejected")
         self.assertIn("gaps 已通过类型校验", load_json(first)["errors"][0])
 
@@ -129,17 +130,19 @@ class ArtifactRepairTests(unittest.TestCase):
             "valuation.forecast.corporate.operating_cost.cost_agent.build_chat_model", return_value=FunctionModel(model)
         ):
             result = run_live_cost(self.root)
+            import shutil
+            shutil.rmtree(self.root / "logs", ignore_errors=True)
             self.assertEqual(run_live_cost(self.root)["tax_rate"], result["tax_rate"])
         self.assertEqual(len(attempts), 2)
         self.assertIn("实际税费轨迹", attempts[1])
-        self.assertEqual(load_json(self.root / "cost_assumptions.json")["tax_rate"], {"2026E": 0.2})
-        [first] = (self.root / "logs/repair").rglob("attempt_1.json")
-        [second] = (self.root / "logs/repair").rglob("attempt_2.json")
+        self.assertEqual(load_json(item_dir(self.root, "cost") / "forecast.json")["tax_rate"], {"2026E": 0.2})
+        [first] = (self.root / "work/runtime/repair").rglob("attempt_1.json")
+        [second] = (self.root / "work/runtime/repair").rglob("attempt_2.json")
         self.assertEqual(load_json(first)["status"], "rejected")
         self.assertEqual(load_json(second)["status"], "accepted")
 
     def test_rejected_candidates_cannot_replace_an_existing_artifact(self):
-        path = self.root / "cost_assumptions.json"
+        path = item_dir(self.root, "cost") / "forecast.json"
         dump_json(path, {"previous": True})
         repair = Mock(return_value={"action": "repair", "target": "other_file", "reason": "无效", "candidate": {}})
 
@@ -165,16 +168,18 @@ class ArtifactRepairTests(unittest.TestCase):
             brief = {"ticker": self.facts["ticker"], "segment": name, "ts": "2026-09-02T12:00:00",
                      "input_fingerprint": _brief_input_version(self.facts, row, [other["name"]]),
                      **dict.fromkeys(("facts", "sellside", "event_timeline", "key_findings", "excluded", "gaps"), [])}
-            dump_json(self.root / f"research_brief_{name}.json", brief)
+            from valuation.shared.io import segment_artifact
+            dump_json(segment_artifact(self.root, "research_brief", name), brief)
             card = require_forecast({"segment": name, "method": "收入增速法", "final_forecast": {"收入增速": {"2026E": 0.1}}},
                                     self.facts, notes_seg=row)
             card.update(input_fingerprint=_forecast_input_version(self.facts, row, brief), why_method="有历史轨迹")
-            dump_json(self.root / f"forecast_notes_{name}.json", card)
-        (self.root / "forecast_notes_业务乙.json").write_text("{broken", encoding="utf-8")
+            dump_json(segment_artifact(self.root, "forecast_notes", name), card)
+        segment_artifact(self.root, "forecast_notes", "业务乙").write_text("{broken", encoding="utf-8")
 
         self.assertEqual(pipeline._forecasts_to_run(self.root), ["业务乙"])
         recovered = load_json(self.root / "segment_split_notes.json")["final_segments"][0]
-        self.assertEqual((recovered["预测方法"], recovered["why_method"]), ("收入增速法", "有历史轨迹"))
+        self.assertFalse(recovered.get("预测方法"))
+        self.assertNotIn("why_method", recovered)
         state = new_state("test", ticker="000001", company="示例公司")
         state["completed"] = pipeline.STAGES.copy()
         dump_json(self.root / "dcf_inputs.json", {"previous": True})
@@ -244,7 +249,7 @@ class ArtifactRepairTests(unittest.TestCase):
                 workflow._advance(self.root, state)
         self.assertEqual(failed.exception.code, 2)
         build.assert_called_once_with(self.root)
-        certify.assert_called_once_with(self.root, workbook)
+        certify.assert_called_once_with(self.root, workbook.resolve())
         saved = load_state(self.root)
         self.assertEqual((saved["status"], saved["current_stage"]), ("failed", "certify"))
         self.assertEqual(saved["failure"]["details"], ["收入预测!D4 公式错误"])

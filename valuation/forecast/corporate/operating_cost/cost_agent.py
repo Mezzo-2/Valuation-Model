@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from valuation.shared.io import evidence_dir
+
 import json
 import re
 from collections.abc import Callable
@@ -27,7 +29,7 @@ from valuation.research.agent_tools import _mcp_typed_search
 from valuation.research.contracts import SchemaError
 from valuation.research.agent_tools import _log, _log_messages
 from valuation.shared.env import build_chat_model
-from valuation.shared.io import active_segment_artifacts, dump_json, load_json, logs_dir, spec_dir
+from valuation.shared.io import active_segment_artifacts, dump_json, item_dir, load_json, logs_dir, spec_dir
 from valuation.research.repair import RepairRequest, capture_draft, is_output_error, output_error_details, repair_artifact
 
 MAX_SEARCHES = 4
@@ -108,26 +110,40 @@ def _rationale_template(years: list[str]) -> str:
 def _cost_instructions(ctx: RunContext[CostDeps]) -> str:
     deps = ctx.deps
     from valuation.shared.markets import is_foreign
+    unit = deps.facts.get("unit") or "亿元"
+    common_chain = (
+        "【统一利润表计算口径】\n"
+        "营业利润(EBIT) = 营业收入 × 毛利率 - 适用营业费用 + 其他经营净收益(other_op)\n"
+        "税前利润 = 营业利润 - 净财务费用(fin_exp) + 营业外净收支(nonop_inc - nonop_exp) + 联营合营损益(associates)\n"
+        "归母净利润 = 税前利润 × (1 - 有效税率) × (1 - 少数股东损益占比) - 优先股股息(若有)\n"
+    )
     if is_foreign(deps.facts):
-        return (f"你是{deps.label}的分析师。按注入的港美科目和实际财年预测，金额单位为{deps.facts.get('unit')}。"
-                "历史原值不可改写。美股营业利润采用SOPR、基本EPS采用SBCOC扣非定义。"
-                "只填写本次适用字段。SG&A和研发、管理费用及其中研发避免重复扣减。"
-                "沿用A股推导：毛利-适用费用+其他经营净收益=营业利润；"
-                "营业利润-财务费用+营业外收入-营业外支出+适用联营公司损益=税前利润；"
-                "减税费=合并净利润；减少数股东损益=归母利润。"
-                "EPS默认用归母利润及财务快照股本计算，股本持平，不另填预测股数。"
-                "仅在确有优先股股息时填写扣减；不得为兼容模板填不适用的零科目。"
-                "历史已把毛利减适用费用后与营业利润的差额记入其他经营净收益时，预测年延续该金额，可为负。"
-                "不得把未确认的扣非范围或缺失费用改记到这个科目。"
-                "使用search_research寻找费用、税费和利润连接项目的依据。"
-                "材料不足写open_gaps，不能隐藏改成净利率或独立EPS预测。"
-                "rationale写历史轨迹、卖方假设、我们的预测，说明实际收支及税费的来源、符号和单位。")
+        return (
+            f"你是 {deps.label} 的财务分析师，负责预测公司合并口径的毛利率、期间费用率、税率及非经营收支"
+            f"（剩余检索 {deps.searches_left} 次，金额单位：{unit}，比率填小数）。历史原值不可改写。\n"
+            + common_chain +
+            "\n【港美股映射指引（严格按实际披露与适用字段填写）】\n"
+            "1. 费用口径：按注入的适用字段填数（美股填 sga_ratio，港股填 sales_ratio / admin_ratio）；"
+            "研发费用是否已含在 SG&A 或管理费用中，以注入的 rd_in_sga / rd_in_admin 标记为准，避免重复扣减。\n"
+            "2. 不为模板填零：仅填写历史已有金额或确有预测依据的收支项（fin_exp、nonop_inc、nonop_exp、other_op、associates、preferred_dividends）；"
+            "不适用的字段请留空（{}），不要为了凑齐 A 股科目而填 0。\n"
+            "3. 历史差额衔接（重要）：\n"
+            "   - 若历史期「营业利润」与「毛利 - 适用费用」存在差额（系统已派生或提示 other_op），预测期须填写 other_op 延续合理水平（可为负）；\n"
+            "   - 若历史期「税前利润」与「营业利润」存在差额，预测期须至少提供一项有依据的税前收支（如 fin_exp、associates 或营业外收支）以衔接税前利润。\n"
+            "4. 盈利口径与股本：美股营业利润采用 SOPR、基本 EPS 采用扣非口径（SBCOC）；港股采用列报口径（basic）。"
+            "EPS 默认按财务快照普通股股本计算，不另填预测股数；仅确有优先股时填 preferred_dividends。\n"
+            "\n【研究与撰写要求】\n"
+            "1. 调用 search_research 检索卖方对毛利率、费用率、税率与利润衔接项的预测；材料足够即停，搜不到时结合历史轨迹合理外推，缺口记入 open_gaps（不改为净利率或独立 EPS 预测）。\n"
+            "2. rationale 按以下三段撰写，写清实际收支与税费的来源、符号和单位：\n"
+            f"{_rationale_template(deps.forecast_periods)}"
+        )
     return (
-        f"你是{deps.label}的分析师，拍公司合并成本费用：每年一个合并毛利率。\n"
-        f"历史轨迹按注入数引用。还可检索 {deps.searches_left} 次。\n"
-        "用 search_research 找卖方对合并毛利率、三费率、有效税率、财务费用的假设。"
-        "材料够了就停搜。搜不到就外推，缺口写进 open_gaps。\n"
-        "只写预测年、公司合并口径。比率用小数。rationale 按模板写；卖方假设只作对照，我们的数从轨迹和机制推。\n"
+        f"你是 {deps.label} 的财务分析师，负责预测公司合并口径的毛利率、期间费用率、有效税率及财务费用"
+        f"（剩余检索 {deps.searches_left} 次，金额单位：{unit}，比率填小数）。\n"
+        + common_chain +
+        "【研究与撰写要求】\n"
+        "1. 历史轨迹按注入数引用；调用 search_research 检索卖方对合并毛利率、三费率、有效税率及财务费用的假设，材料够了即停，搜不到则结合历史轨迹与业务结构合理外推，缺口记入 open_gaps。\n"
+        "2. 只写预测年与公司合并口径；卖方假设作对照，我们的数须从经营轨迹与成本机制推导。\n"
         f"{_rationale_template(deps.forecast_periods)}"
     )
 
@@ -193,7 +209,7 @@ def run_live_cost(run_dir: Path) -> dict:
         if not facts.get("currency") or not number(ratio) or ratio <= 0 or not number(shares) or shares <= 0:
             raise SystemExit("财报币种、当前股数或普通股/ADS比例尚未确认，不能让模型猜测基本股数。先补齐 facts.json 中的对应来源数据。")
     hist_track = hist_cost_track(facts)
-    log_root = logs_dir(run_dir) / "mcp"
+    log_root = evidence_dir(run_dir) / "mcp"
     log_root.mkdir(parents=True, exist_ok=True)
     calls: list[dict[str, Any]] = []
     chat = build_chat_model()
@@ -219,7 +235,7 @@ def run_live_cost(run_dir: Path) -> dict:
         card = require_cost(payload, facts)
     except SchemaError as exc:
         raise SystemExit("成本假设未通过规范表:\n  " + "\n  ".join(exc.errors)) from exc
-    dump_json(spec_dir(run_dir) / "cost_assumptions.json", card)
+    dump_json(item_dir(run_dir, "cost") / "forecast.json", card)
     return card
 
 

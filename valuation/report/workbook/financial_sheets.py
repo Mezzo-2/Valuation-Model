@@ -1204,6 +1204,7 @@ def build_pb_workbook(
                     if value != cell.value:
                         cell.value = value
     out_path = workbook_path(run_dir, inputs["security"]["company"], inputs["security"]["ticker"])
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = out_path.with_suffix(".tmp.xlsx")
     wb.save(tmp_path)
     tmp_path.replace(out_path)

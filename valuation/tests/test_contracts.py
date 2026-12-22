@@ -3,9 +3,9 @@ from __future__ import annotations
 import unittest
 
 from valuation.report.research_dossier.snapshot import _segment_roll
-from valuation.research.segment_research.methods import formula_errors, roll_segment
+from valuation.research.items.corporate_methods import formula_errors, roll_segment
 from valuation.research.segment_research.schema import as_growth_rate, require_forecast, validate_forecast
-from valuation.research.segment_split.hist_agent import (
+from valuation.research.split.history_agent import (
     Calculation,
     HistCell,
     HistFill,
@@ -16,7 +16,7 @@ from valuation.research.segment_split.hist_agent import (
     hist_errors,
 )
 from valuation.research.contracts import t_recon
-from valuation.research.segment_split.split_plan import (
+from valuation.research.split.split_plan import (
     is_residual_name,
     normalize_split_plan,
     plug_parent_residuals,

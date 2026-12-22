@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from valuation.shared.io import load_json, safe_segment_filename, spec_dir
+from valuation.shared.io import item_dir, load_json, spec_dir
 from valuation.forecast.corporate.operating import operating_from_spec
 from valuation.methods.corporate_spec import adapt_split
 
@@ -44,13 +44,12 @@ def load_operating_context(run_dir: Path, facts: dict) -> dict:
     forecasts = {}
     for seg in notes["final_segments"]:
         name = seg["name"]
-        path = root / f"forecast_notes_{safe_segment_filename(name)}.json"
-        if not path.is_file():
-            path = root / f"forecast_notes_{name}.json"
+        from valuation.shared.io import segment_artifact
+        path = segment_artifact(root, "forecast_notes", name)
         forecasts[name] = load_json(path)
     context = operating_context(
         facts, adapt_split(notes, facts, forecasts), forecasts,
-        load_json(root / "cost_assumptions.json"),
+        load_json(item_dir(root, "cost") / "forecast.json"),
     )
     info_path = root / "company_info.json"
     if info_path.is_file():

@@ -155,7 +155,8 @@ class FinancialDataTests(TestCase):
                              ticker="600036", company="示例", as_of="2026-12-17")
             facts["financial_data_version"] = 1
             dump_json(run / "facts.json", facts)
-            state = {"ticker": "600036", "company": "示例", "completed": ["historical_financials"]}
+            from valuation.shared.state import ITEM_STORE_VERSION
+            state = {"ticker": "600036", "company": "示例", "completed": ["historical_financials"], "item_store_version": ITEM_STORE_VERSION}
             self.assertEqual(_advance(run, state), 0)
             result = verified_result(batch, run, "600036")
             self.assertEqual(result["status"], "insufficient_data")

@@ -11,13 +11,13 @@ from typing import Any
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
 
-from valuation.research.segment_research.methods import FORECAST_FIELDS, FX_METHODS, HIST_FIELDS, QTY_METHODS
+from valuation.research.items.corporate_methods import FORECAST_FIELDS, FX_METHODS, HIST_FIELDS, QTY_METHODS
 from valuation.research.segment_research.schema import METHOD_PICK_RULES, SchemaError, require_forecast
 from valuation.research.contracts import FALLBACK_METHOD, METHOD_ORDER, canonical_method
 from valuation.research.agent_tools import _log, _log_messages
-from valuation.research.segment_split.split_plan import is_residual_name
+from valuation.research.split.split_plan import is_residual_name
 from valuation.shared.env import build_chat_model
-from valuation.shared.io import dump_json, exclusive_file_lock, load_json, logs_dir, safe_segment_filename, segment_artifact, spec_dir
+from valuation.shared.io import dump_json, exclusive_file_lock, load_json, logs_dir, runtime_dir, safe_segment_filename, segment_artifact, spec_dir
 from valuation.research.repair import StructuredStep, fingerprint
 
 
@@ -74,16 +74,10 @@ class ForecastDeps:
 
 def _analyst_guidance() -> str:
     return (
-        "先读 brief 的关键发现、降权材料和缺口，想清楚本分部历史变化由什么推动，"
-        "哪些新事件可能延续、加速或逆转它。不要把材料逐条改写成预测。"
-        "可以形成与卖方不同的判断，也不要机械取平均。优先参考较新、同口径的材料。"
-        "推算三年的经营路径，包括首年的基数和变化、后两年为何加速或放缓，"
-        "以及量、价、结构或需求如何传导到所选方法的数字。"
-        "如果已有首年季度或半年实际，用全年预测反推剩余期间需要达到的收入与增速，"
-        "检视这是否符合项目节奏与基数变化。"
-        "若隐含的剩余期间趋势明显偏离已实现趋势，需要能指出足以支撑转折的具体变化。"
-        "仅仅缺少订单数据不能证明收入会大幅下滑，行业高增长也不能证明公司收入会大幅上行。"
-        "尚未证实的订单或合作可作为判断的一部分，但要区分已实现、较有把握和仍待兑现。"
+        "【分析师三步推导路径】\n"
+        "1. 定主线：通读研究笔记的关键发现、排除材料与缺口，识别未来三年驱动本业务增长或拐点的 1-2 个核心商业矛盾，不机械取卖方均值。\n"
+        "2. 做推演：将商业判断映射为所选方法的三年可复算假设，讲清首年基数变化及后两年加速或放缓的驱动传导（严格区分已披露事实与预测假设）。\n"
+        "3. 做自检：若已有首年季度或半年实际，反推全年预测隐含的剩余期间收入与增速，检验是否符合业务季节性与项目节奏；若趋势明显偏离，须有具体经营变化支撑。"
     )
 
 
@@ -183,8 +177,7 @@ def run_live_forecast(run_dir: Path, segment: str, brief: dict) -> dict:
         raise SystemExit("分部预测未通过规范表:\n  " + "\n  ".join(exc.errors)) from exc
     card["input_fingerprint"] = _forecast_input_version(facts, notes_seg, brief)
     card["why_method"] = str(draft.why_method or "")
-    dump_json(spec_dir(run_dir) / f"forecast_notes_{safe_segment_filename(segment)}.json", card)
-    write_method_to_notes(run_dir, segment, card["method"], card["why_method"])
+    dump_json(segment_artifact(spec_dir(run_dir), "forecast_notes", segment), card)
     return card
 
 
@@ -208,19 +201,11 @@ def reuse_forecast(run_dir: Path, segment: str, facts: dict, notes_seg: dict, br
     historical = raw.get("historical_data")
     if not isinstance(historical, dict) or historical.get("分部收入") != card["historical_data"]["分部收入"]:
         return False
-    if "input_fingerprint" not in raw:
-        return (bool(brief.get("ts")) and str(raw.get("ts") or "") >= str(brief["ts"])
-                and raw.get("historical_periods") == card["historical_periods"]
-                and raw.get("forecast_periods") == card["forecast_periods"]
-                and raw.get("revenue_unit") == (facts.get("unit") or "亿元")
-                and notes_seg.get("预测方法") == card["method"])
-    if raw["input_fingerprint"] != _forecast_input_version(facts, notes_seg, brief):
+    if raw.get("input_fingerprint") != _forecast_input_version(facts, notes_seg, brief):
         return False
     reason = raw.get("why_method")
     if not isinstance(reason, str):
         return False
-    if notes_seg.get("预测方法") != card["method"] or (notes_seg.get("why_method") or "") != reason:
-        write_method_to_notes(run_dir, segment, card["method"], reason)
     return True
 
 
@@ -229,23 +214,6 @@ def _forced_method(notes_seg: dict, segment: str) -> str:
     if is_residual_name(segment, parent=parent):
         return FALLBACK_METHOD
     return ""
-
-
-def write_method_to_notes(run_dir: Path, segment: str, method: str, why_method: str = "") -> None:
-    path = spec_dir(run_dir) / "segment_split_notes.json"
-    with exclusive_file_lock(logs_dir(run_dir) / ".forecast_writeback.lock"):
-        notes = load_json(path)
-        for seg in notes.get("final_segments") or []:
-            if str(seg.get("name") or "").strip() != segment:
-                continue
-            seg["预测方法"] = method
-            if why_method:
-                seg["why_method"] = why_method
-            else:
-                seg.pop("why_method", None)
-            dump_json(path, notes)
-            return
-    raise SchemaError([f"无法写回预测方法：找不到分部 {segment}"])
 
 
 def compile_forecast(deps: ForecastDeps, *, model=None) -> ForecastDraft:
@@ -304,29 +272,19 @@ def _forecast_user(deps: ForecastDeps, hint: str) -> str:
             f"{_field_map()}"
         )
     text = (
-        "检索已结束。只提交 ForecastDraft 结构。逐年数字写进 final_forecast，增速写成小数，例如 18% 写 0.18。\n"
-        "final_rationale 是给读者看的预测说明。每个适用标题另起一行，标题后用一到两句话写关键事实或判断。\n"
-        "【方法选择】用一句话说明本次如何测算，以及哪个业务变量进入计算。\n"
-        "【历史路径】写决定预测起点的业务变化或最近实际。采用估算值作为起点时，标明该值是估算。\n"
-        "【预测依据】从具体经营事实出发，讲清它怎样影响量、价或其他驱动，再交代据此采用的假设。"
-        "直接披露的事实和预测假设用不同句子表述。两组数据同时变化不足以认定因果。"
-        "涉及内部交易时，结合本期分部边界说明交易发生在哪两个分部之间。\n"
-        "【卖方看法】有实质影响时，选最能解释假设的一条经营判断，写它的依据及模型怎样使用。"
-        "仅有预测数字的材料用于核对结果，报告和数字详见 sources。\n"
-        "【预测结果】用一句自然语言给出各年收入或调整金额，并按所选方法核对与字段值一致。"
-        "收入增速法按前一年金额乘以（1＋增速）。例如抵消额从负100变为负110，字段填0.10，正文写抵消额扩大10%。\n"
-        "正文用具体的业务和动作表达。来源放在 sources，待核实事项放在 open_gaps。\n"
-        "说明、缺口和来源摘要里的词语直接写，需要引用时用「」。"
-        "英文双引号仅用于 JSON 语法；原文必须保留的英文双引号按 JSON 规则转义。\n"
+        "请基于以下研究笔记与锁定历史收入，提交 ForecastDraft（增速填小数，如 18% 写 0.18）。\n"
         f"{method_line}\n"
         f"历史年：{hist}  预测年：{fcst}\n"
         f"已锁定分部收入：{json.dumps(rev, ensure_ascii=False)}\n"
         f"历史收入取数方式：{json.dumps(deps.notes_seg.get('data_quality') or {}, ensure_ascii=False)}\n"
         f"{format_brief_for_forecast(deps.brief)}\n"
-        "写 final_rationale 时，每段围绕一个判断。历史只写用来解释预测的变化。"
-        "正文省略材料局限、检索过程、取数对账、逐家排除记录和完整的历史或券商数字序列。"
-        "计算关系用中文句子说清，避免公式和等号。"
-        "核对预期增长率和‘提速、放缓、持平’的说法一致。"
+        "\n【final_rationale 撰写规范（面向投资者，每段围绕一个判断，按以下适用标题分段）】\n"
+        "【方法选择】一句话说明测算方法及核心驱动变量。\n"
+        "【历史路径】点出决定预测起点的核心变化或最近实际（采用估算值须标明）。\n"
+        "【预测依据】从具体经营事实推导出未来量、价或增速假设（事实与假设分句表述）。\n"
+        "【卖方看法】简述与主流卖方观点的共识或分歧及原因（详细文献放 sources，缺口放 open_gaps）。\n"
+        "【预测结果】用自然语言综述三年预测收入及增速趋势，确保与字段数值和“提速/放缓/持平”表述一致；"
+        "基数为负或变号时须说明实际金额变化，勿省略符号。"
     )
     if hint:
         text += hint

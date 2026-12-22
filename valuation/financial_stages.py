@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from valuation.shared.io import evidence_dir
+
 import json
 from hashlib import file_digest, sha256
 from pathlib import Path
@@ -25,23 +27,14 @@ from valuation.shared.io import (
     dump_json,
     load_json,
     logs_dir,
+    relative_run_path,
+    resolve_run_path,
 )
 from valuation.report.workbook import WorkbookArtifactError
 from valuation.shared.state import CertificationFailure, save_failure, save_state
 
 
-STAGES = [
-    "historical_financials",
-    "segment_split",
-    "historical_fill",
-    "segment_research",
-    "operating_cost",
-    "peer_valuation",
-    "dcf",
-    "research_dossier",
-    "build",
-    "certify",
-]
+from valuation.shared.stages import STAGES
 
 OPERATING_FILES = {
     "historical_fill": ("operating_history.json", ("pb_inputs.json", "facts.json", "split_plan.json", "segment_split_notes.json", "annual_parent_mapping.json")),
@@ -54,7 +47,7 @@ def _operating_version(root: Path, stage: str) -> str:
     output, dependencies = OPERATING_FILES[stage]
     files = [output, *dependencies]
     if stage == "segment_research":
-        files.extend(str(p.relative_to(root)) for p in sorted((root / "drivers").glob("*.json")))
+        files.extend(str(p.relative_to(root)) for p in sorted((root / "work" / "items").glob("*/forecast.json")))
     version = _inputs_fingerprint(root, tuple(files))
     if stage == "segment_research":
         from valuation.forecast.financial import earnings
@@ -93,8 +86,8 @@ def _analyst_version(run_dir: Path) -> str:
     return _fingerprint([
         _file_sha256(Path(module.__file__)) for module in (analyst_agent, sources)
     ] + [_inputs_fingerprint(run_dir, ("facts.json", "pb_inputs.json", "pb_results.json",
-                                      "pb_research.json", "pb_forecast.json", "research_dossier.md",
-                                      "summary_notes.json", "snapshot.json"))])
+                                      "pb_research.json", "pb_forecast.json", "earnings.json", "deliverables/research_dossier.md",
+                                      "summary_notes.json", "deliverables/snapshot.json"))])
 
 
 def _pb_workbook_version(run_dir: Path, wb_path: Path) -> str:
@@ -108,6 +101,7 @@ def _pb_workbook_version(run_dir: Path, wb_path: Path) -> str:
         run_dir / "facts.json",
         run_dir / "pb_research.json",
         run_dir / "pb_forecast.json",
+        run_dir / "earnings.json",
         run_dir / "pb_results.json",
     ):
         digest = _file_sha256(p)
@@ -126,10 +120,6 @@ def _invalidate_from(run_dir: Path, state: dict[str, Any], stage: str) -> None:
 
 def check_artifacts(run_dir: Path, state: dict[str, Any]) -> None:
     """续跑前校验各已完成阶段产物与指纹，自动定位失效的最早下游阶段。"""
-    legacy = {"route", "collect", "operating_split", "research", "operating_forecast", "earnings", "forecast", "calculate", "publish"}
-    if legacy.intersection(state.get("completed") or []) and "historical_financials" not in state.get("completed", []):
-        state["completed"] = []
-        save_state(run_dir, state)
     completed = list(state.get("completed") or [])
     fp_map = state.setdefault("pb_fingerprints", {})
 
@@ -169,7 +159,7 @@ def check_artifacts(run_dir: Path, state: dict[str, Any]) -> None:
             return
 
     if "peer_valuation" in completed:
-        expected_fp = _inputs_fingerprint(run_dir, ("pb_inputs.json", "facts.json", "pb_forecast.json"))
+        expected_fp = _inputs_fingerprint(run_dir, ("pb_inputs.json", "facts.json", "pb_forecast.json", "earnings.json"))
         try:
             validate_results(load_json(run_dir / "pb_results.json"))
             if fp_map.get("calculate_inputs") and fp_map["calculate_inputs"] != expected_fp:
@@ -189,7 +179,7 @@ def check_artifacts(run_dir: Path, state: dict[str, Any]) -> None:
             return
 
     if "build" in completed:
-        wb = Path(state["workbook"]) if state.get("workbook") else None
+        wb = resolve_run_path(run_dir, state["workbook"]) if state.get("workbook") else None
         if wb is None or not wb.is_file() or state.get("workbook_version") != _pb_workbook_version(run_dir, wb):
             _invalidate_from(run_dir, state, "build")
             return
@@ -216,8 +206,8 @@ def _publish_pb(
 ) -> Path:
     dossier = write_pb_dossier(run_dir, inputs=inputs, research=research, forecast=forecast, results=results, offline=True)
     wb_path = build_pb_workbook(run_dir, inputs=inputs, research=research, forecast=forecast, results=results)
-    state["workbook"] = str(wb_path)
-    state["dossier"] = str(dossier)
+    state["workbook"] = relative_run_path(run_dir, wb_path)
+    state["dossier"] = relative_run_path(run_dir, dossier)
     state["workbook_version"] = _pb_workbook_version(run_dir, wb_path)
     return wb_path
 
@@ -262,7 +252,7 @@ def rebuild_pb(run_dir: Path, state: dict[str, Any]) -> int:
     results = calculate_pb(inputs, forecast)
     validate_results(results)
     dump_json(run_dir / "pb_results.json", results)
-    fp_map["calculate_inputs"] = _inputs_fingerprint(run_dir, ("pb_inputs.json", "facts.json", "pb_forecast.json"))
+    fp_map["calculate_inputs"] = _inputs_fingerprint(run_dir, ("pb_inputs.json", "facts.json", "pb_forecast.json", "earnings.json"))
     dump_json(run_dir / "dcf_not_applicable.json", {"applicable": False, "reason": "金融企业使用年度普通股权益，不适用 DCF"})
 
     wb_path = _publish_pb(run_dir, state, inputs, research, forecast, results)
@@ -357,7 +347,7 @@ def _ensure_research(run_dir: Path, state: dict[str, Any], mcp: Any) -> None:
         research = run_pb_research(pb_inputs=load_inputs(run_dir), run_dir=run_dir, mcp=mcp)
         validate_research(research)
     if research.get("retrieval_status") == "failed":
-        raise RuntimeError("经营检索全部失败，请检查 logs/mcp/pb_research 后续跑")
+        raise RuntimeError("经营检索全部失败，请检查 evidence/mcp/pb_research 后续跑")
     sha = _file_sha256(run_dir / "pb_research.json")
     if sha:
         fp_map["research_sha256"] = sha
@@ -383,12 +373,10 @@ def run_stage(
         try:
             validate_inputs(load_inputs(run_dir))
         except Exception:
-            industry = evidence.get("industry") or {}
-            sector = industry.get("sector") or ""
             collect_and_normalize_pb_inputs(
                 ticker=state["ticker"], company=state["company"], route_evidence=evidence,
                 run_dir=run_dir, mcp=mcp,
-                peer_candidates=select_peer_candidates(sector, industry.get("subsector") or sector, state["ticker"]),
+                peer_candidates=[],
             )
             validate_inputs(load_inputs(run_dir))
         from valuation.financial_data.fx import ensure_valuation_fx
@@ -424,7 +412,7 @@ def run_stage(
         cards = forecast_lines(
             inputs, load_json(run_dir / "operating_history.json"),
             load_json(run_dir / "pb_research.json"), run_dir,
-            search=search_item_announcements(mcp, inputs["valuation_date"], logs_dir(run_dir) / "mcp"),
+            search=search_item_announcements(mcp, inputs["valuation_date"], evidence_dir(run_dir) / "mcp"),
             live_research=(run_dir / "segment_split_notes.json").is_file(),
         )
         dump_json(run_dir / "operating_cards.json", cards)
@@ -458,10 +446,53 @@ def run_stage(
         forecast = load_json(run_dir / "pb_forecast.json")
         if not (forecast.get("starting_point") or {}).get("is_full_year", False):
             raise ValueError("季度起算预测不能编译年度模型，请重做经营预测")
+        peer_rows = forecast.get("peers") or inputs.get("peers") or []
+        if not peer_rows and (run_dir / "earnings.json").is_file():
+            sec = inputs.get("security") or {}
+            sector = str(sec.get("sector") or "")
+            subsector = str(sec.get("subsector") or sector)
+            from valuation.methods.pe.peer_valuation.peer_agent import nominate_pb_peers
+            from valuation.forecast.financial.financials import collect_pb_peers
+            nominated = nominate_pb_peers(
+                {
+                    "ticker": state["ticker"],
+                    "company": state.get("company") or state["ticker"],
+                    "market_type": state.get("market") or "",
+                    "sector": sector,
+                    "subsector": subsector,
+                },
+                run_dir=run_dir,
+                mcp=mcp,
+            )
+            candidates = select_peer_candidates(sector, subsector, state["ticker"], candidates=nominated)
+            if candidates:
+                collect_pb_peers(inputs, candidates, run_dir=run_dir, mcp=mcp)
+                research = load_json(run_dir / "pb_research.json")
+                earnings = load_json(run_dir / "earnings.json")
+                forecast = build_pb_forecast(pb_inputs=inputs, pb_research=research, run_dir=run_dir, earnings=earnings)
+                validate_forecast(forecast)
+                for op_stage in OPERATING_FILES:
+                    if op_stage in (state.get("completed") or []):
+                        fp_map[op_stage] = _operating_version(run_dir, op_stage)
+                fp_map["forecast_inputs"] = _inputs_fingerprint(
+                    run_dir, ("pb_inputs.json", "facts.json", "pb_research.json", "earnings.json"),
+                )
+                peer_rows = forecast.get("peers") or inputs.get("peers") or []
+        override = forecast.get("target_pb_override") or {}
+        if override.get("value") is None and len(peer_rows) >= 2:
+            from valuation.methods.pe.peer_valuation.peer_agent import run_live_pb_peers
+            pb_judgment = run_live_pb_peers(inputs, forecast, run_dir=run_dir, mcp=mcp)
+            if pb_judgment and pb_judgment.get("value"):
+                forecast["target_pb_override"] = {
+                    "value": pb_judgment["value"],
+                    "basis": pb_judgment["basis"],
+                    "event_refs": pb_judgment.get("event_refs") or [],
+                }
+                dump_json(run_dir / "pb_forecast.json", forecast)
         results = calculate_pb(inputs, forecast)
         validate_results(results)
         dump_json(run_dir / "pb_results.json", results)
-        fp_map["calculate_inputs"] = _inputs_fingerprint(run_dir, ("pb_inputs.json", "facts.json", "pb_forecast.json"))
+        fp_map["calculate_inputs"] = _inputs_fingerprint(run_dir, ("pb_inputs.json", "facts.json", "pb_forecast.json", "earnings.json"))
     elif stage == "dcf":
         dump_json(run_dir / "dcf_not_applicable.json", {
             "applicable": False,
@@ -473,7 +504,7 @@ def run_stage(
         forecast = load_json(run_dir / "pb_forecast.json")
         results = load_json(run_dir / "pb_results.json")
         dossier = write_pb_dossier(run_dir, inputs=inputs, research=research, forecast=forecast, results=results)
-        state["dossier"] = str(dossier)
+        state["dossier"] = relative_run_path(run_dir, dossier)
         fp_map["analyst"] = _analyst_version(run_dir)
     elif stage == "build":
         inputs = load_inputs(run_dir)
@@ -481,11 +512,11 @@ def run_stage(
         forecast = load_json(run_dir / "pb_forecast.json")
         results = load_json(run_dir / "pb_results.json")
         wb_path = build_pb_workbook(run_dir, inputs=inputs, research=research, forecast=forecast, results=results)
-        state["workbook"] = str(wb_path)
+        state["workbook"] = relative_run_path(run_dir, wb_path)
         state["workbook_version"] = _pb_workbook_version(run_dir, wb_path)
         print(f"workbook: {wb_path}")
     elif stage == "certify":
-        wb_path = Path(state["workbook"]) if state.get("workbook") else None
+        wb_path = resolve_run_path(run_dir, state["workbook"]) if state.get("workbook") else None
         if wb_path is None or not wb_path.is_file():
             raise WorkbookArtifactError("P/B 工作簿缺失")
         calc_fails = _certify_pb(run_dir, state, wb_path, show_format_warnings=True)

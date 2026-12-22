@@ -8,8 +8,8 @@ from unittest.mock import patch
 from openpyxl import load_workbook
 
 from valuation.methods.dcf.calculate import calculate_dcf, normalized_fcff
-from valuation.report.workbook.dcf_certify import certify_dcf
-from valuation.report.workbook.dcf_workbook import result_address, result_ref, sensitivity_center, wacc_address
+from valuation.report.workbook.dcf_checks import certify_dcf
+from valuation.report.workbook.dcf_sheet import result_address, result_ref, sensitivity_center, wacc_address
 from valuation.methods.dcf.fetch import beta_from_prices, financial_records, parse_risk_free
 from valuation.report.research_dossier.snapshot import snapshot_from_spec
 from valuation.forecast.corporate.operating import operating_from_spec

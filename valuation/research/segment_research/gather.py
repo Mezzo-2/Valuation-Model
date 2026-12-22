@@ -44,6 +44,5 @@ def gather_forecasts(run_dir: Path) -> dict:
         "ts": datetime.now().isoformat(timespec="seconds"),
         "segments": cards,
     }
-    dump_json(root / "forecast_notes.json", pack)
-    print(f"gather: {len(cards)} 个分部 → {root / 'forecast_notes.json'}")
+    print(f"gather: 已核对 {len(cards)} 个分部预测")
     return pack

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from valuation.forecast.financial.schema import SCHEMA_VERSION, is_finite_number
-from valuation.shared.io import dump_json
+from valuation.shared.io import artifacts_dir, dump_json
 
 
 def write_pb_snapshot(
@@ -62,7 +62,7 @@ def write_pb_snapshot(
             "target_price": summary.get("target_price"),
         },
     }
-    path = run_dir / "snapshot.json"
+    path = artifacts_dir(run_dir) / "snapshot.json"
     dump_json(path, snapshot)
     return path
 
