@@ -802,134 +802,93 @@ def _build_relative_sheet(
 ) -> dict[str, Any]:
     ws = wb["相对估值预测"]
     company = inputs["security"]["company"]
-    target_fy = int(results["target_fiscal_year"])
-    peers = results["peers"]["candidates"]
+    all_peers = results["peers"]["candidates"]
+    core_peers = [p for p in all_peers if p.get("in_core_pool")]
 
     write_page_title(ws, f"{company}-相对估值预测", 6)
 
-    # 块 1：同业基础指标（A:F）
+    # 块 1：核心同业池（单表，对齐 PE 相对估值样式）
     r = 2
     write_section_row(
         ws, r,
-        ["同业基础指标", "同日股价（元）", "实际 BVPS", f"{target_fy}E BVPS", "普通股 ROE", "备注"],
+        ["核心同业池", "P/B", "BVPS", "ROE", "同日股价", "备注"],
         6,
     )
     r += 1
-    peer_base_start = r
-    if not peers:
-        style_label_cell(ws, r, 1, "无同业候选")
+    peer_start = r
+    if not core_peers:
+        style_label_cell(ws, r, 1, "无有效同业")
         for col in range(2, 6):
             style_data_cell(ws, r, col, "-")
-        write_note(ws, r, 6, "当前子行业未匹配到可比公司")
+        write_note(ws, r, 6, "当前未匹配到具备有效股价与BVPS的可比公司")
         ws.row_dimensions[r].height = BODY_ROW_HEIGHT
         r += 1
     else:
-        for p in peers:
-            label = f"{p['name']} ({p['ticker']})"
+        for p in core_peers:
+            label = f"{p['name']}（{p['ticker']}）" if p.get("ticker") else str(p.get("name") or "")
             style_label_cell(ws, r, 1, label)
-            style_data_cell(ws, r, 2, _val_or_dash(p.get("price")), number_format=PX_FMT)
+            pb_f = f'=IF(AND(ISNUMBER(E{r}),ISNUMBER(C{r}),C{r}>0),E{r}/C{r},"-")'
+            style_data_cell(ws, r, 2, pb_f, number_format=MULTIPLE_FMT)
             style_data_cell(ws, r, 3, _val_or_dash(p.get("actual_bvps")), number_format=PX_FMT)
-            style_data_cell(ws, r, 4, _val_or_dash(p.get("forward_bvps")), number_format=PX_FMT)
-            style_data_cell(ws, r, 5, _val_or_dash(p.get("roe")), number_format=PCT_FMT)
-            write_note(ws, r, 6, p.get("note") or p.get("exclusion_reason") or "")
-            ws.row_dimensions[r].height = BODY_ROW_HEIGHT
+            style_data_cell(ws, r, 4, _val_or_dash(p.get("roe")), number_format=PCT_FMT)
+            style_data_cell(ws, r, 5, _val_or_dash(p.get("price")), number_format=PX_FMT)
+            note_txt = str(p.get("note") or "").strip() or "可比金融同业"
+            write_note(ws, r, 6, note_txt, wrap=True)
+            ws.row_dimensions[r].height = max(BODY_ROW_HEIGHT, 24)
             r += 1
-    peer_base_end = r - 1
+    peer_end = r - 1
 
-    write_spacer(ws, r)
-    r += 1
+    # 核心池均值 / 核心池中位数
+    stat_rows: dict[str, int] = {}
+    if core_peers:
+        pb_range = f"B{peer_start}:B{peer_end}"
+        roe_range = f"D{peer_start}:D{peer_end}"
+        mean_pb_f = f'=IF(COUNT({pb_range})>=1,AVERAGE({pb_range}),"-")'
+        mean_roe_f = f'=IF(COUNT({roe_range})>=1,AVERAGE({roe_range}),"-")'
+        med_pb_f = f'=IF(COUNT({pb_range})>=3,MEDIAN({pb_range}),"-")'
+        med_roe_f = f'=IF(COUNT({roe_range})>=1,MEDIAN({roe_range}),"-")'
+    else:
+        mean_pb_f = mean_roe_f = med_pb_f = med_roe_f = "-"
 
-    # 块 2：同业 P/B 倍数与核心池分位数
-    write_section_row(
-        ws, r,
-        ["同业 P/B 倍数对比", "当期P/B", f"{target_fy}E前瞻P/B", "核心池", "目标财年", "入池/剔除说明"],
-        6,
-    )
-    r += 1
-    mult_start = r
-    core_mult_cells: list[str] = []
-    if not peers:
-        style_label_cell(ws, r, 1, "无同业候选")
-        for col in range(2, 6):
-            style_data_cell(ws, r, col, "-")
+    for lbl, pb_f, roe_f, bold in (
+        ("核心池均值", mean_pb_f, mean_roe_f, False),
+        ("核心池中位数", med_pb_f, med_roe_f, True),
+    ):
+        stat_rows[lbl] = r
+        style_label_cell(ws, r, 1, lbl, bold=bold)
+        style_data_cell(ws, r, 2, pb_f, number_format=MULTIPLE_FMT, bold=bold)
+        style_data_cell(ws, r, 3, "-")
+        style_data_cell(ws, r, 4, roe_f, number_format=PCT_FMT, bold=bold)
+        style_data_cell(ws, r, 5, "-")
         write_note(ws, r, 6, "")
         ws.row_dimensions[r].height = BODY_ROW_HEIGHT
         r += 1
-    else:
-        for idx, p in enumerate(peers):
-            base_r = peer_base_start + idx
-            label = f"{p['name']} ({p['ticker']})"
-            style_label_cell(ws, r, 1, label)
-            actual_f = f'=IF(AND(ISNUMBER(B{base_r}),ISNUMBER(C{base_r}),C{base_r}>0),B{base_r}/C{base_r},"-")'
-            fwd_f = f'=IF(AND(ISNUMBER(B{base_r}),ISNUMBER(D{base_r}),D{base_r}>0),B{base_r}/D{base_r},"-")'
-            style_data_cell(ws, r, 2, actual_f, number_format=MULTIPLE_FMT)
-            style_data_cell(ws, r, 3, fwd_f, number_format=MULTIPLE_FMT)
-            style_data_cell(ws, r, 4, "是" if p.get("in_core_pool") else "否", align="center")
-            style_data_cell(ws, r, 5, f"{p.get('target_fiscal_year') or '-'}E", align="center")
-            write_note(ws, r, 6, p.get("exclusion_reason") or "符合同业、同财年与普通股口径")
-            if p.get("in_core_pool"):
-                core_mult_cells.append(f"C{r}")
-            ws.row_dimensions[r].height = BODY_ROW_HEIGHT
-            r += 1
-    mult_end = r - 1
 
-    # 核心同业池统计（P25 / P50 / P75），严格用 PERCENTILE.INC 且要求 >= 3 家
-    if core_mult_cells:
-        # 若连续则用区间，否则用逗号并集
-        if len(core_mult_cells) == (mult_end - mult_start + 1):
-            core_range = f"C{mult_start}:C{mult_end}"
-        else:
-            core_range = "(" + ",".join(core_mult_cells) + ")"
-        p25_f = f'=IF(COUNT({core_range})>=3,PERCENTILE.INC({core_range},0.25),"-")'
-        p50_f = f'=IF(COUNT({core_range})>=3,MEDIAN({core_range}),"-")'
-        p75_f = f'=IF(COUNT({core_range})>=3,PERCENTILE.INC({core_range},0.75),"-")'
-    else:
-        p25_f = "-"
-        p50_f = "-"
-        p75_f = "-"
-
-    stat_rows: dict[str, int] = {}
-    for lbl, formula, note in (
-        ("核心池前瞻P/B P25（悲观参考）", p25_f, "核心同业 >= 3 家时有效"),
-        ("核心池前瞻P/B 中位数（中性参考）", p50_f, "默认目标P/B基准"),
-        ("核心池前瞻P/B P75（乐观参考）", p75_f, "核心同业 >= 3 家时有效"),
-    ):
-        stat_rows[lbl] = r
-        style_label_cell(ws, r, 1, lbl, bold=("中位数" in lbl))
-        style_data_cell(ws, r, 2, "-")
-        style_data_cell(ws, r, 3, formula, number_format=MULTIPLE_FMT, bold=("中位数" in lbl))
-        style_data_cell(ws, r, 4, len(core_mult_cells), align="right")
-        style_data_cell(ws, r, 5, f"{target_fy}E", align="center")
-        write_note(ws, r, 6, note)
-        ws.row_dimensions[r].height = BODY_ROW_HEIGHT
-        r += 1
-
-    # 模型给定目标 P/B（支持覆盖）
+    # 模型给定 P/B（支持独立覆盖）
     override = forecast.get("target_pb_override") or {}
     override_val = override.get("value")
     has_override = is_finite_number(override_val) and float(override_val) > 0
     r_model_pb = r
-    style_label_cell(ws, r, 1, "模型目标P/B（中性）", bold=True)
-    style_data_cell(ws, r, 2, "-")
+    style_label_cell(ws, r, 1, "模型给定P/B", bold=True)
     if has_override:
-        style_data_cell(ws, r, 3, float(override_val), number_format=MULTIPLE_FMT, is_input=True, bold=True)
-        basis_txt = override.get("basis") or "独立倍数覆盖（蓝色可编辑）"
+        style_data_cell(ws, r, 2, float(override_val), number_format=MULTIPLE_FMT, is_input=True, bold=True)
+        basis_txt = str(override.get("basis") or "独立倍数判断（蓝字可编辑）")
     else:
-        style_data_cell(ws, r, 3, f"=C{stat_rows['核心池前瞻P/B 中位数（中性参考）']}", number_format=MULTIPLE_FMT, bold=True)
-        basis_txt = results["peers"].get("multiple_basis") or "默认取核心同业前瞻P/B中位数"
-    ws.merge_cells(start_row=r, start_column=4, end_row=r, end_column=6)
-    write_note(ws, r, 4, basis_txt)
-    ws.row_dimensions[r].height = BODY_ROW_HEIGHT
+        style_data_cell(ws, r, 2, f"=B{stat_rows['核心池中位数']}", number_format=MULTIPLE_FMT, bold=True)
+        basis_txt = str(results["peers"].get("multiple_basis") or "默认取核心同业池P/B中位数")
+    ws.merge_cells(start_row=r, start_column=3, end_row=r, end_column=6)
+    write_note(ws, r, 3, basis_txt, wrap=True)
+    ws.row_dimensions[r].height = max(BODY_ROW_HEIGHT, 36 if len(basis_txt) > 50 else 24)
     style_result_row(ws, r, 1, 6)
     r += 1
 
     write_spacer(ws, r)
     r += 1
 
-    # 块 3：三档估值倍数情景（悲观 / 中性 / 乐观）
+    # 块 2：综合估值预测（对齐瑞芯微 0.85 / 1.00 / 1.15 调整系数样式）
     write_section_row(
         ws, r,
-        ["估值倍数情景", "目标P/B", f"{target_fy}E预测BVPS", "目标价（元）", "较现价空间", "备注"],
+        ["综合估值预测", "P/B调整系数", "目标P/B", "目标价", "较现价空间", "备注"],
         6,
     )
     r += 1
@@ -937,68 +896,84 @@ def _build_relative_sheet(
     price_ref = f"历史财务数据!G{hist_anchors['market_rows']['当前股价（元）']}"
     factor_ref = _trading_factor_ref(hist_anchors)
     target_bvps_ref = f"权益预测!{_col_letter(eq_anchors['target_col'])}{eq_anchors['rows']['普通股BVPS（元/股）']}"
-    r_p25 = stat_rows["核心池前瞻P/B P25（悲观参考）"]
-    r_p50 = stat_rows["核心池前瞻P/B 中位数（中性参考）"]
-    r_p75 = stat_rows["核心池前瞻P/B P75（乐观参考）"]
 
-    scenario_rows: dict[str, int] = {}
-    for key, label, pb_formula, note in (
-        (
-            "bear",
-            "悲观",
-            f'=IF(AND(ISNUMBER(C{r_model_pb}),ISNUMBER(C{r_p25}),ISNUMBER(C{r_p50}),C{r_p50}>0),C{r_model_pb}*(C{r_p25}/C{r_p50}),"-")',
-            "倍数情景（同业P25比例跟随），空间仅为价格差",
-        ),
-        (
-            "neutral",
-            "中性",
-            f'=IF(ISNUMBER(C{r_model_pb}),C{r_model_pb},"-")',
-            "基准估值倍数情景，空间仅为价格差",
-        ),
-        (
-            "bull",
-            "乐观",
-            f'=IF(AND(ISNUMBER(C{r_model_pb}),ISNUMBER(C{r_p75}),ISNUMBER(C{r_p50}),C{r_p50}>0),C{r_model_pb}*(C{r_p75}/C{r_p50}),"-")',
-            "倍数情景（同业P75比例跟随），空间仅为价格差",
-        ),
+    r_bear = r
+    r_neut = r + 1
+    r_bull = r + 2
+    scenario_rows = {"bear": r_bear, "neutral": r_neut, "bull": r_bull}
+
+    for key, label, coef_val, is_input_coef, note in (
+        ("bear", "悲观", f"=B{r_neut}*0.85", False, "悲观情景（0.85x），空间仅为价格差"),
+        ("neutral", "中性", 1.0, True, "基准估值倍数情景，空间仅为价格差"),
+        ("bull", "乐观", f"=B{r_neut}*1.15", False, "乐观情景（1.15x），空间仅为价格差"),
     ):
-        scenario_rows[key] = r
-        style_label_cell(ws, r, 1, label, bold=(key == "neutral"))
-        style_data_cell(ws, r, 2, pb_formula, number_format=MULTIPLE_FMT, bold=(key == "neutral"))
-        style_data_cell(ws, r, 3, f"={target_bvps_ref}", number_format=PX_FMT, bold=(key == "neutral"))
+        cur_r = scenario_rows[key]
+        is_neut = key == "neutral"
+        style_label_cell(ws, cur_r, 1, label, bold=is_neut)
+        style_data_cell(ws, cur_r, 2, coef_val, number_format=MULTIPLE_FMT, is_input=is_input_coef, bold=is_neut)
         style_data_cell(
-            ws, r, 4,
-            f'=IF(AND(ISNUMBER(B{r}),ISNUMBER(C{r}),ISNUMBER({factor_ref}),C{r}>0,{factor_ref}>0),B{r}*C{r}*{factor_ref},"-")',
+            ws, cur_r, 3,
+            f'=IF(AND(ISNUMBER(B{cur_r}),ISNUMBER($B${r_model_pb})),B{cur_r}*$B${r_model_pb},"-")',
+            number_format=MULTIPLE_FMT,
+            bold=is_neut,
+        )
+        style_data_cell(
+            ws, cur_r, 4,
+            f'=IF(AND(ISNUMBER(C{cur_r}),ISNUMBER({target_bvps_ref}),ISNUMBER({factor_ref}),{target_bvps_ref}>0,{factor_ref}>0),C{cur_r}*{target_bvps_ref}*{factor_ref},"-")',
             number_format=PX_FMT,
-            bold=(key == "neutral"),
+            bold=is_neut,
         )
         style_data_cell(
-            ws, r, 5,
-            f'=IF(AND(ISNUMBER(D{r}),ISNUMBER({price_ref}),{price_ref}>0),D{r}/{price_ref}-1,"-")',
+            ws, cur_r, 5,
+            f'=IF(AND(ISNUMBER(D{cur_r}),ISNUMBER({price_ref}),{price_ref}>0),D{cur_r}/{price_ref}-1,"-")',
             number_format=SIGNED_PCT_FMT,
-            bold=(key == "neutral"),
+            bold=is_neut,
         )
-        write_note(ws, r, 6, note)
-        ws.row_dimensions[r].height = BODY_ROW_HEIGHT
-        if key == "neutral":
-            style_result_row(ws, r, 1, 6)
-        r += 1
+        write_note(ws, cur_r, 6, note)
+        ws.row_dimensions[cur_r].height = BODY_ROW_HEIGHT
+        if is_neut:
+            style_result_row(ws, cur_r, 1, 6)
+    r = r_bull + 1
 
-    notes = ["普通股账面价值扣除权益端优先股和永续债，不扣除资产端其他权益工具投资。",
-             "预测以最近完整财年为基期，中期累计值用于校验全年假设。"]
+    # 底部 5 行汇总（对齐瑞芯微）
+    r_sum_pb = r
+    r_sum_range = r + 1
+    r_sum_tp = r + 2
+    r_sum_up = r + 3
+    r_sum_rating = r + 4
+    for cur_r, lbl, formula, fmt, bold in (
+        (r_sum_pb, "目标P/B", f"=C{r_neut}", MULTIPLE_FMT, False),
+        (
+            r_sum_range,
+            "相对估值区间",
+            f'=IF(AND(ISNUMBER(D{r_bear}),ISNUMBER(D{r_bull})),TEXT(D{r_bear},"#,##0.00")&" - "&TEXT(D{r_bull},"#,##0.00"),"-")',
+            None,
+            False,
+        ),
+        (r_sum_tp, "相对估值目标价", f"=D{r_neut}", PX_FMT, True),
+        (r_sum_up, "较现价空间", f"=E{r_neut}", SIGNED_PCT_FMT, True),
+        (r_sum_rating, "投资评级", f'=IF(ISNUMBER(B{r_sum_up}),IF(B{r_sum_up}>=0.15,"买入","观察"),"-")', None, True),
+    ):
+        style_label_cell(ws, cur_r, 1, lbl, bold=bold)
+        style_data_cell(ws, cur_r, 2, formula, number_format=fmt, bold=bold)
+        ws.row_dimensions[cur_r].height = BODY_ROW_HEIGHT
+    r = r_sum_rating + 1
+
+    notes = [
+        "普通股账面价值扣除权益端优先股和永续债，不扣除资产端其他权益工具投资。",
+        "预测以最近完整财年为基期，中期累计值用于校验全年假设。",
+    ]
     for text in notes + list(results.get("missing_items") or []):
         ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=6)
         write_note(ws, r, 1, text, wrap=True)
-        ws.row_dimensions[r].height = 36
+        ws.row_dimensions[r].height = 30
         r += 1
 
-    set_column_widths(ws, {1: 24, 2: 20, 3: 14, 4: 14, 5: 14, 6: 36})
+    set_column_widths(ws, {1: 24, 2: 14, 3: 14, 4: 14, 5: 14, 6: 46})
     finish_sheet(ws)
     return {
-        "peer_base_start": peer_base_start,
-        "peer_base_end": peer_base_end,
-        "mult_start": mult_start,
-        "mult_end": mult_end,
+        "peer_start": peer_start,
+        "peer_end": peer_end,
         "stat_rows": stat_rows,
         "model_pb_row": r_model_pb,
         "scenario_rows": scenario_rows,
@@ -1072,9 +1047,9 @@ def _build_summary_sheet(
     bear_tp = f"相对估值预测!D{s_rows['bear']}"
     neut_tp = f"相对估值预测!D{s_rows['neutral']}"
     bull_tp = f"相对估值预测!D{s_rows['bull']}"
-    neut_pb = f"相对估值预测!B{s_rows['neutral']}"
+    neut_pb = f"相对估值预测!C{s_rows['neutral']}"
     neut_up = f"相对估值预测!E{s_rows['neutral']}"
-    target_bvps_ref = f"相对估值预测!C{s_rows['neutral']}"
+    target_bvps_ref = f"权益预测!{_col_letter(eq_anchors['target_col'])}{eq_anchors['rows']['普通股BVPS（元/股）']}"
 
     status_map = {
         "forward_valued": "前瞻估值完成",

@@ -767,32 +767,18 @@ def run_live_pb_peers(
         ticker = str(row.get("ticker") or "")
         inp_peer = input_peers_by_ticker.get(ticker) or {}
         inp_market = inp_peer.get("market") or {}
-        pb = None
-        pb_basis = ""
-        if row.get("eligible") is not False:
-            pb = row.get("forward_pb")
-            if pb is None:
-                price = row.get("price")
-                fwd_bvps = row.get("forward_bvps")
-                try:
-                    if price is not None and fwd_bvps is not None and float(price) > 0 and float(fwd_bvps) > 0:
-                        pb = float(price) / float(fwd_bvps)
-                except (TypeError, ValueError):
-                    pb = None
-            if pb is not None:
-                pb_basis = "前瞻P/B"
+        # 统一同业 P/B 口径：优先当期实际/行情 P/B，若无再回退前瞻 P/B
+        pb = row.get("current_pb") or row.get("actual_pb") or inp_market.get("quote_pb")
         if pb is None:
-            pb = row.get("current_pb") or row.get("actual_pb") or inp_market.get("quote_pb")
-            if pb is None:
-                price = row.get("price") or inp_market.get("price")
-                q_bvps = inp_market.get("quote_bvps")
-                try:
-                    if price is not None and q_bvps is not None and float(price) > 0 and float(q_bvps) > 0:
-                        pb = float(price) / float(q_bvps)
-                except (TypeError, ValueError):
-                    pb = None
-            if pb is not None:
-                pb_basis = "行情当期P/B"
+            price = row.get("price") or inp_market.get("price")
+            bvps = row.get("actual_bvps") or inp_market.get("quote_bvps") or row.get("forward_bvps")
+            try:
+                if price is not None and bvps is not None and float(price) > 0 and float(bvps) > 0:
+                    pb = float(price) / float(bvps)
+            except (TypeError, ValueError):
+                pb = None
+        if pb is None:
+            pb = row.get("forward_pb")
         if pb is None:
             continue
         try:
@@ -806,10 +792,8 @@ def run_live_pb_peers(
         filled.append({
             "ticker": ticker,
             "name": str(row.get("name") or ticker),
+            "pb": round(pb_val, 4),
             "pb_y1": round(pb_val, 4),
-            "current_pb": row.get("current_pb") or row.get("actual_pb") or inp_market.get("quote_pb"),
-            "forward_pb": round(pb_val, 4),
-            "pb_basis": pb_basis,
             "roe": roe,
             "market": row.get("market") or inp_market.get("currency"),
         })
@@ -854,7 +838,7 @@ def run_live_pb_peers(
             run_dir=run_dir,
         )
         chat = model or build_chat_model()
-        prompt = _classify_user(deps, "") + "\n最终只提交 ClassifyDraft；model_pe 填写独立判断的合理目标 P/B，model_pe_reason 以【估值依据】开头。"
+        prompt = _classify_user(deps, "") + "\n同业表中的 P/B 为最新实际/行情 P/B；最终只提交 ClassifyDraft，model_pe 填写独立判断的合理目标 P/B，model_pe_reason 以【估值依据】开头，core 中每家同业的 note 简明说明业务可比性与入池理由。"
         result = classify_agent.run_sync(prompt, deps=deps, model=chat)
     draft = result.output
     val = float(draft.model_pe)

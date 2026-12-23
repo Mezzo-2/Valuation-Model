@@ -488,6 +488,26 @@ def run_stage(
                     "basis": pb_judgment["basis"],
                     "event_refs": pb_judgment.get("event_refs") or [],
                 }
+                reason_by_key: dict[str, str] = {}
+                for item in pb_judgment.get("core") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    reason = str(item.get("note") or item.get("reason") or "").strip()
+                    if not reason:
+                        continue
+                    for k in (item.get("ticker"), item.get("name")):
+                        if k:
+                            reason_by_key[str(k).strip().upper()] = reason
+                if reason_by_key:
+                    for p in forecast.get("peers") or []:
+                        if not isinstance(p, dict):
+                            continue
+                        matched = (
+                            reason_by_key.get(str(p.get("ticker") or "").strip().upper())
+                            or reason_by_key.get(str(p.get("name") or "").strip().upper())
+                        )
+                        if matched:
+                            p["note"] = matched
                 dump_json(run_dir / "pb_forecast.json", forecast)
         results = calculate_pb(inputs, forecast)
         validate_results(results)

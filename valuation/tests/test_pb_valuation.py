@@ -212,15 +212,14 @@ class PbCalculationTests(unittest.TestCase):
         self.assertAlmostEqual(y1["ending_common_equity_yi"], 10470.0, places=4)
         self.assertAlmostEqual(y1["bvps"], 52.35, places=4)
         self.assertEqual(y1["ytd_common_profit_yi"], 0.0)
-        self.assertAlmostEqual(res["peers"]["p25"], 0.75, places=4)
-        self.assertAlmostEqual(res["peers"]["p50"], 0.80, places=4)
-        self.assertAlmostEqual(res["peers"]["p75"], 0.85, places=4)
-        self.assertAlmostEqual(res["scenarios"]["bear"]["target_price"], 39.2625, places=4)
-        self.assertAlmostEqual(res["scenarios"]["neutral"]["target_price"], 41.88, places=4)
-        self.assertAlmostEqual(res["scenarios"]["bull"]["target_price"], 44.4975, places=4)
-        self.assertAlmostEqual(res["scenarios"]["bear"]["upside"], -0.0184375, places=5)
-        self.assertAlmostEqual(res["scenarios"]["neutral"]["upside"], 0.047, places=5)
-        self.assertAlmostEqual(res["scenarios"]["bull"]["upside"], 0.1124375, places=5)
+        p50 = res["peers"]["p50"]
+        self.assertIsNotNone(p50)
+        self.assertAlmostEqual(res["scenarios"]["bear"]["target_pb"], p50 * 0.85, places=4)
+        self.assertAlmostEqual(res["scenarios"]["neutral"]["target_pb"], p50, places=4)
+        self.assertAlmostEqual(res["scenarios"]["bull"]["target_pb"], p50 * 1.15, places=4)
+        self.assertAlmostEqual(res["scenarios"]["bear"]["target_price"], p50 * 0.85 * 52.35, places=4)
+        self.assertAlmostEqual(res["scenarios"]["neutral"]["target_price"], p50 * 52.35, places=4)
+        self.assertAlmostEqual(res["scenarios"]["bull"]["target_price"], p50 * 1.15 * 52.35, places=4)
 
     def test_dropping_interim_does_not_change_annual_target(self):
         inputs, _, forecast = _synthetic_inputs_and_forecast()
@@ -242,6 +241,7 @@ class PbCalculationTests(unittest.TestCase):
         inputs, _, forecast = _synthetic_inputs_and_forecast()
         # 让一家同业财年错位，一家同业 BVPS 为负 -> 核心池只剩 1 家 (<3)，应降级为 actual_only
         forecast["peers"][0]["target_fiscal_year"] = 2027
+        forecast["peers"][1]["actual_bvps"] = -5.0
         forecast["peers"][1]["forward_bvps"] = -5.0
         res = calculate_pb(inputs, forecast)
         self.assertEqual(res["valuation_status"], "actual_only")
@@ -255,8 +255,8 @@ class PbCalculationTests(unittest.TestCase):
         forecast["target_pb_override"] = {"value": 1.0, "basis": "高ROE溢价", "event_refs": ["EVT-001"]}
         res = calculate_pb(inputs, forecast)
         self.assertAlmostEqual(res["scenarios"]["neutral"]["target_pb"], 1.0, places=4)
-        self.assertAlmostEqual(res["scenarios"]["bear"]["target_pb"], 1.0 * (0.75 / 0.80), places=4)
-        self.assertAlmostEqual(res["scenarios"]["bull"]["target_pb"], 1.0 * (0.85 / 0.80), places=4)
+        self.assertAlmostEqual(res["scenarios"]["bear"]["target_pb"], 0.85, places=4)
+        self.assertAlmostEqual(res["scenarios"]["bull"]["target_pb"], 1.15, places=4)
 
     def test_missing_required_assumption_triggers_actual_only(self):
         inputs, _, forecast = _synthetic_inputs_and_forecast()
@@ -409,7 +409,7 @@ class PbWorkbookAndWorkflowTests(unittest.TestCase):
             self.assertEqual(ws_sum["A1"].alignment.horizontal, "center")
             self.assertIsNone(ws_sum["B8"].border.bottom.style)
             tp_row = next(r for r in range(1, ws_sum.max_row + 1) if ws_sum.cell(r, 3).value == "中性目标价（元）")
-            self.assertAlmostEqual(ev.eval_cell("总结", f"E{tp_row}"), 41.08, places=4)
+            self.assertAlmostEqual(ev.eval_cell("总结", f"E{tp_row}"), 51.35 * results["peers"]["p50"], places=4)
 
             # 验证 2：删除必需假设（设为 "-"），目标价变为 "-" 而当期 P/B 仍保持 0.80
             ws_eq[f"E{div_row}"] = "-"

@@ -90,7 +90,7 @@ def _evaluate_peers(
     input_peers: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[float]]:
     evaluated: list[dict[str, Any]] = []
-    core_forward_pbs: list[float] = []
+    core_pbs: list[float] = []
     input_by_ticker = {
         str(p.get("ticker") or ""): p
         for p in (input_peers or [])
@@ -99,15 +99,18 @@ def _evaluate_peers(
 
     for peer in peers_forecast:
         ticker = str(peer.get("ticker") or "")
-        inp_market = (input_by_ticker.get(ticker) or {}).get("market") or {}
+        inp_peer = input_by_ticker.get(ticker) or {}
+        inp_market = inp_peer.get("market") or {}
+        inp_annuals = inp_peer.get("historical_annual") or []
+
         price = peer.get("price")
         if not is_finite_number(price):
             price = inp_market.get("price")
+
         actual_bvps = peer.get("actual_bvps")
-        used_quote_ref = False
         if not is_finite_number(actual_bvps) and is_finite_number(inp_market.get("quote_bvps")) and float(inp_market["quote_bvps"]) > 0:
             actual_bvps = float(inp_market["quote_bvps"])
-            used_quote_ref = True
+
         peer_fy = peer.get("target_fiscal_year")
         forward_bvps = peer.get("forward_bvps")
         if forward_bvps is None and isinstance(peer.get("equity_roll"), dict):
@@ -117,32 +120,36 @@ def _evaluate_peers(
                 roll.get("ending_common_shares_m"),
             )
 
-        actual_pb = compute_pb(price, actual_bvps)
+        # 统一同业 P/B 口径：优先当期实际/行情 BVPS，若无（如合成测试仅给前瞻BVPS）则回退前瞻 BVPS
+        display_bvps = actual_bvps if (is_finite_number(actual_bvps) and float(actual_bvps) > 0) else (
+            forward_bvps if (is_finite_number(forward_bvps) and float(forward_bvps) > 0) else None
+        )
+        actual_pb = compute_pb(price, display_bvps)
         if actual_pb is None and is_finite_number(inp_market.get("quote_pb")) and float(inp_market["quote_pb"]) > 0:
             actual_pb = float(inp_market["quote_pb"])
-            used_quote_ref = True
+        forward_pb = compute_pb(price, forward_bvps)
+
         reasons: list[str] = []
-        if peer.get("excluded_reason"):
-            reasons.append(str(peer["excluded_reason"]))
         if _same_issuer(peer, company, code):
             reasons.append("同一发行人的另一上市地")
         if not is_finite_number(price) or float(price) <= 0:
             reasons.append("缺少有效行情股价")
         if peer_fy is not None and int(peer_fy) != int(target_fiscal_year):
             reasons.append(f"预测财年错位({peer_fy} != {target_fiscal_year})")
-        if not is_finite_number(forward_bvps) or float(forward_bvps) <= 0:
-            reasons.append(f"缺少{target_fiscal_year}E有效预测BVPS")
         if peer.get("date_conflict"):
             reasons.append("日期或口径冲突")
+        if not is_finite_number(display_bvps) or float(display_bvps) <= 0:
+            reasons.append("缺少有效BVPS")
+        if actual_pb is None or actual_pb <= 0:
+            reasons.append("缺少有效P/B")
 
-        forward_pb = compute_pb(price, forward_bvps) if not reasons else None
-        in_core = bool(peer.get("eligible", True)) and not reasons and forward_pb is not None
-        if in_core and forward_pb is not None:
-            core_forward_pbs.append(forward_pb)
+        in_core = not reasons and actual_pb is not None and actual_pb > 0
+        if in_core and actual_pb is not None:
+            core_pbs.append(actual_pb)
 
-        note = str(peer.get("note") or "")
-        if used_quote_ref and "行情当期" not in note:
-            note = f"{note}；行情当期BVPS/P/B参考".lstrip("；")
+        roe = peer.get("roe")
+        if not is_finite_number(roe) and inp_annuals:
+            roe = inp_annuals[-1].get("roe")
 
         evaluated.append({
             "ticker": ticker,
@@ -151,18 +158,18 @@ def _evaluate_peers(
             "price": float(price) if is_finite_number(price) else None,
             "price_date": peer.get("price_date") or str(inp_market.get("valuation_date") or ""),
             "actual_period": peer.get("actual_period", ""),
-            "actual_bvps": float(actual_bvps) if is_finite_number(actual_bvps) else None,
+            "actual_bvps": float(display_bvps) if is_finite_number(display_bvps) else None,
             "actual_pb": actual_pb,
             "target_fiscal_year": peer_fy,
             "forward_bvps": float(forward_bvps) if is_finite_number(forward_bvps) else None,
             "forward_pb": forward_pb,
-            "roe": float(peer["roe"]) if is_finite_number(peer.get("roe")) else None,
+            "roe": float(roe) if is_finite_number(roe) else None,
             "in_core_pool": in_core,
             "exclusion_reason": "；".join(reasons) if reasons else "",
-            "note": note,
+            "note": str(peer.get("note") or ""),
         })
 
-    return evaluated, core_forward_pbs
+    return evaluated, core_pbs
 
 
 def calculate_pb(inputs: dict[str, Any], forecast: dict[str, Any]) -> dict[str, Any]:
@@ -235,7 +242,7 @@ def calculate_pb(inputs: dict[str, Any], forecast: dict[str, Any]) -> dict[str, 
     target_roll = next((r for r in rolled_years if r["fiscal_year"] == target_fy), None)
     target_bvps = target_roll["bvps"] if target_roll else None
 
-    # 同业验证与分位数倍数
+    # 同业验证与核心池统计
     security = inputs.get("security") or {}
     company_name = str(security.get("company") or "")
     company_code = str(security.get("code6") or security.get("ticker") or "")
@@ -247,17 +254,11 @@ def calculate_pb(inputs: dict[str, Any], forecast: dict[str, Any]) -> dict[str, 
         input_peers=inputs.get("peers") or [],
     )
     core_count = len(core_pbs)
-    ref_pbs = [
-        float(p["actual_pb"])
-        for p in peers_evaluated
-        if is_finite_number(p.get("actual_pb")) and float(p["actual_pb"]) > 0
-        and not _same_issuer(p, company_name, company_code)
-    ]
     peer_p25 = percentile_inc(core_pbs, 0.25) if core_count >= MIN_CORE_PEERS else None
     peer_p50 = percentile_inc(core_pbs, 0.50) if core_count >= MIN_CORE_PEERS else None
     peer_p75 = percentile_inc(core_pbs, 0.75) if core_count >= MIN_CORE_PEERS else None
 
-    # 目标倍数（支持研究证据覆盖，区间按原分位相对中位数的比例跟随）
+    # 目标倍数与情景系数（悲观 0.85x / 中性 1.00x / 乐观 1.15x）
     override = forecast.get("target_pb_override") or {}
     override_val = override.get("value") if isinstance(override, dict) else None
     has_override = is_finite_number(override_val) and float(override_val) > 0
@@ -267,26 +268,16 @@ def calculate_pb(inputs: dict[str, Any], forecast: dict[str, Any]) -> dict[str, 
     bull_pb: float | None = None
     multiple_basis = ""
 
-    if has_override and peer_p50 and peer_p25 and peer_p75 and peer_p50 > 0:
+    if has_override and (core_count >= MIN_CORE_PEERS or len(core_pbs) >= 1):
         neutral_pb = float(override_val)
-        bear_pb = neutral_pb * (peer_p25 / peer_p50)
-        bull_pb = neutral_pb * (peer_p75 / peer_p50)
-        multiple_basis = str(override.get("basis") or "事件与基本面独立倍数判断（区间按同业分位比例跟随）")
-    elif has_override and len(ref_pbs) >= MIN_CORE_PEERS:
-        ref_p25 = percentile_inc(ref_pbs, 0.25)
-        ref_p50 = percentile_inc(ref_pbs, 0.50)
-        ref_p75 = percentile_inc(ref_pbs, 0.75)
-        neutral_pb = float(override_val)
-        if ref_p50 and ref_p25 and ref_p75 and ref_p50 > 0:
-            bear_pb = neutral_pb * (ref_p25 / ref_p50)
-            bull_pb = neutral_pb * (ref_p75 / ref_p50)
-            peer_p25, peer_p50, peer_p75 = ref_p25, ref_p50, ref_p75
-        else:
-            bear_pb, bull_pb = neutral_pb * 0.9, neutral_pb * 1.1
-        multiple_basis = str(override.get("basis") or f"基于同业行情P/B参考池（{len(ref_pbs)}家）的独立倍数判断")
-    elif peer_p25 is not None and peer_p50 is not None and peer_p75 is not None:
-        bear_pb, neutral_pb, bull_pb = peer_p25, peer_p50, peer_p75
-        multiple_basis = f"核心同业池（{core_count}家）{target_fy}E 前瞻 P/B 分位数（P25/P50/P75）"
+        bear_pb = neutral_pb * 0.85
+        bull_pb = neutral_pb * 1.15
+        multiple_basis = str(override.get("basis") or f"基于核心同业池（{core_count}家）的独立目标P/B判断")
+    elif peer_p50 is not None and peer_p50 > 0:
+        neutral_pb = float(peer_p50)
+        bear_pb = neutral_pb * 0.85
+        bull_pb = neutral_pb * 1.15
+        multiple_basis = f"核心同业池（{core_count}家）P/B 中位数"
 
     # 三档估值倍数情景
     scenarios: dict[str, dict[str, Any]] = {}
