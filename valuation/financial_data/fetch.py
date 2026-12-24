@@ -93,13 +93,6 @@ def fetch_facts(run_dir: Path, *, ticker: str, company: str, dcf: bool = False,
                                         _biz_date(doc.get("businessTime"))[:10] <= as_of] if isinstance(hits, list) else [],
                                        ticker=ticker, fiscal_year=last_year[:4])
         attach_market(payload, matched_price, metadata)
-        if market_type != "A":
-            labels = next(((row.get("industry_concepts") or {}) for row in details.get("data", [])
-                           if canonical_code(str((row.get("standardized_info") or {}).get("stockFullCode")
-                                                 or (row.get("standardized_info") or {}).get("stock_full_code") or "")) == code), {})
-            foreign_sector = supported_financial_sector(labels)
-        else:
-            foreign_sector = None
         questions = model_questions(payload, rows, dcf=dcf)
         if questions:
             extra = fetch_missing_statements(api, run_dir, ticker, as_of, questions)
@@ -133,29 +126,11 @@ def fetch_facts(run_dir: Path, *, ticker: str, company: str, dcf: bool = False,
         attach_market(payload, matched_price, metadata)
         if selected:
             apply_selected_to_facts(payload, selected)
-        if foreign_sector:
-            payload["foreign_financial_sector"] = foreign_sector
         payload["model_gaps"] = model_questions(payload, rows, dcf=dcf)
         payload["company_info"] = build_company_info(details, matched_price, ticker=ticker, company=company)
         from valuation.financial_data.statements import attach_statements
         attach_statements(payload, rows, additions, run_dir)
         return payload
-
-
-def supported_financial_sector(labels):
-    """只在证券详情确认金融二三级分类时使用财务展示路径。"""
-    classification = " ".join(
-        str(labels.get(key) or "")
-        for key in ("level2_industry", "level3_industry", "concepts", "company_name")
-    ).lower()
-    for sector, terms in {
-        "bank": ("银行", "銀行", "bank"),
-        "insurance": ("保险", "保險", "insurance"),
-        "broker": ("证券", "證券", "券商", "capital markets", "broker"),
-    }.items():
-        if any(term in classification for term in terms):
-            return sector
-    return None
 
 
 def decode_a(records, *, ticker, company, as_of):

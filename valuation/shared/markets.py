@@ -18,6 +18,65 @@ def market_of(value: dict | str) -> str:
     return "A"
 
 
+def parse_a_share_code(ticker: str) -> tuple[str, str]:
+    """解析 A 股证券代码，返回 (6位数字代码, 交易所后缀 SH/SZ/BJ 或空字符串)。"""
+    token = str(ticker or "").strip().upper()
+    m = re.fullmatch(r"(?:(SH|SZ|BJ)\.?(\d{6})|(\d{6})(?:\.(SH|SZ|BJ))?)", token)
+    if not m:
+        return token, ""
+    if m.group(2):
+        return m.group(2), m.group(1)
+    code = m.group(3)
+    exch = m.group(4) or _infer_a_exchange(code)
+    return code, exch
+
+
+def _infer_a_exchange(code6: str) -> str:
+    if code6.startswith(("6", "9")):
+        return "SH"
+    if code6.startswith(("0", "2", "3")):
+        return "SZ"
+    if code6.startswith(("4", "8")):
+        return "BJ"
+    return ""
+
+
+def listing_market(ticker: str) -> str:
+    """后缀在最后一个点之后。BRK.B.US 的市场是 US，类别股标识保留在代码里。"""
+    token = str(ticker or "").strip().upper()
+    if "." in token:
+        suffix = token.rsplit(".", 1)[-1]
+        if suffix in {"SH", "SZ", "BJ"}:
+            return "A"
+        if suffix == "HK":
+            return "HK"
+        if suffix in {"US", "NASDAQ", "NYSE", "AMEX"}:
+            return "US"
+    return market_of(token)
+
+
+def canonical_a_full_code(ticker: str) -> str:
+    code, exch = parse_a_share_code(ticker)
+    if exch and re.fullmatch(r"\d{6}", code):
+        return f"{code}.{exch}"
+    return str(ticker or "").strip().upper()
+
+
+def stock_listing_key(ticker: str) -> str:
+    """为证券资料匹配统一交易所和代码写法。"""
+    token = str(ticker or "").strip().upper()
+    market = listing_market(token)
+    if market == "A":
+        return canonical_a_full_code(token)
+    if market == "HK":
+        code = token.removeprefix("HK").removesuffix(".HK")
+        return "hk" + code.zfill(5)
+    symbol = re.sub(r"\.(US|NASDAQ|NYSE|AMEX)$", "", token)
+    if symbol == token:
+        symbol = symbol.removeprefix("US")
+    return "us" + symbol.lower()
+
+
 def is_foreign(facts: dict) -> bool:
     return market_of(facts) != "A"
 

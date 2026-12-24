@@ -1071,9 +1071,8 @@ def _company_heading(facts: dict, info: dict) -> str:
 def _write_company_intro(ws, info: dict, facts: dict) -> int:
     write_page_title(ws, _company_heading(facts, info), _SUM_LAST, start_col=_SUM_LEFT)
     row = 2
-    profile = [(label, value) for label, value in company_profile_rows(info) if label != "A股代码"]
+    profile = [(label, value) for label, value in company_profile_rows(info) if label != "证券代码"]
     if is_foreign(facts):
-        profile = [("行业分类" if name == "申万行业" else name, value) for name, value in profile]
         profile += [("财务单位", str(facts.get("unit") or "待确认")),
                     ("每股收益单位", str(facts.get("eps_unit") or "待确认")),
                     ("交易币种", str(facts.get("trading_currency") or "待确认"))]

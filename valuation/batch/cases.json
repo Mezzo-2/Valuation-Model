@@ -1,7 +1,5 @@
 {
   "cases": [
-    {"ticker": "600036", "name": "招商银行", "industry": "银行", "purpose": "股份行，普通股权益扣除其他权益工具，核对当期BVPS"},
-    {"ticker": "hk00005", "name": "汇丰控股", "industry": "金融业", "purpose": "国际银行，美元列报、港元交易与预期信用损失"},
     {"ticker": "601318", "name": "中国平安", "industry": "非银金融", "purpose": "综合保险，合并银行与保险业务后的普通股权益"},
     {"ticker": "hk01299", "name": "友邦保险", "industry": "金融业", "purpose": "寿险，保险合同服务边际、投资回报及美元列报"},
     {"ticker": "600030", "name": "中信证券", "industry": "非银金融", "purpose": "券商，手续费净收入、自营损益与客户资金"},

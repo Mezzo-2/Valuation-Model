@@ -30,14 +30,12 @@ def write_pb_snapshot(
 
     snapshot = {
         "schema_version": SCHEMA_VERSION,
-        "business_type": "financial",
         "method": "pb",
         "ticker": sec["ticker"],
         "canonical_code": sec["canonical_code"],
         "company": sec["company"],
-        "sector": sec.get("sector"),
-        "subsector": sec.get("subsector"),
-        "sw_industry": sec.get("sw_industry"),
+        "industry_levels": sec.get("industry_levels") or [],
+        "main_business": sec.get("main_business") or "",
         "valuation_date": results["valuation_date"],
         "target_fiscal_year": results["target_fiscal_year"],
         "valuation_status": status,

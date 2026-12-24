@@ -27,7 +27,6 @@ from valuation.report.workbook.pb_checks import _ExcelEvaluator, certify_pb_work
 from valuation.report.workbook.pb_checks import recalc_gap
 from valuation.research.events import _query, merge_events
 from valuation.research.repair import StructuredStep
-from valuation.routing import classify_security
 from valuation.shared.io import dump_json
 from valuation.tests.test_pb_valuation import _synthetic_inputs_and_forecast
 
@@ -123,7 +122,7 @@ class LatestBalanceTests(unittest.TestCase):
         interim = {"period_label": "2026Q3", "report_date": "2026-09-30",
                    "ending_shares_m": 22000, "parent_equity_yi": 11000,
                    "other_equity_instruments_yi": 0, "common_net_profit_yi": 700}
-        tasks = financial_questions(annuals, interim, "bank", [2025])
+        tasks = financial_questions(annuals, interim, [2025])
         self.assertIn("营业收入", tasks["2025A"])
         self.assertIn("其他权益工具", tasks["2025A"])
         self.assertNotIn("利息净收入", tasks.get("2025A", {}))
@@ -257,12 +256,12 @@ class EquityRollTests(unittest.TestCase):
             },
             "market": {"price": 40, "total_shares_m": 20000, "valuation_date": "2027-02-15"},
         }
-        rolled = _roll_peer_forward_bvps(peer, 2027, "bank")
+        rolled = _roll_peer_forward_bvps(peer, 2027)
         self.assertAlmostEqual(rolled["equity_roll"]["by_year"]["2026E"], 10165, places=2)
         self.assertAlmostEqual(rolled["equity_roll"]["by_year"]["2027E"], 10830, places=2)
         self.assertAlmostEqual(rolled["forward_bvps"], 54.15, places=4)
         peer["consensus_forecast"].pop("2026")
-        blocked = _roll_peer_forward_bvps(peer, 2027, "bank")
+        blocked = _roll_peer_forward_bvps(peer, 2027)
         self.assertIn("2026E", blocked["excluded_reason"])
         self.assertIsNone(blocked["forward_bvps"])
 
@@ -337,7 +336,7 @@ class OutputAndResearchTests(unittest.TestCase):
 
     def test_pb_prompt_does_not_require_eps_or_target_pe(self):
         snapshot = {
-            "business_type": "financial", "method": "pb", "company": "合成银行", "ticker": "600036.SH",
+            "method": "pb", "company": "合成银行", "ticker": "600036.SH",
             "forecast_periods": ["2026E", "2027E", "2028E"],
             "display": {"rating": "观察", "target_price": 38.98, "target_pb": 0.8, "bvps": 48.7273},
             "valuation": {},
@@ -349,25 +348,6 @@ class OutputAndResearchTests(unittest.TestCase):
         self.assertNotIn("目标PE ", text)
         pack = format_pack(snapshot, {"facts": {}})
         self.assertNotIn("预测首年EPS", pack)
-
-    def test_traditional_insurance_matches_the_requested_security(self):
-        payload = {"data": [
-            {"standardized_info": {"stockFullCode": "00005.HK"},
-             "industry_concepts": {"level1_industry": "銀行"}},
-            {"standardized_info": {"stockFullCode": "02318.HK"},
-             "industry_concepts": {"level1_industry": "保險"}},
-        ]}
-        with patch("valuation.comein.comein.ComeinClient") as client:
-            client.return_value.__enter__.return_value.stock_details.return_value = payload
-            evidence = classify_security("02318.HK", "中国平安")
-        self.assertEqual(evidence["industry"]["sector"], "insurance")
-
-    def test_hang_seng_asset_management_bucket_still_recognizes_a_broker(self):
-        from valuation.financial_data.fetch import supported_financial_sector
-
-        labels = {"level2_industry": "其他金融", "level3_industry": "投资及资产管理"}
-        self.assertIsNone(supported_financial_sector(labels))
-        self.assertEqual(supported_financial_sector({**labels, "concepts": "中资券商股", "company_name": "中信证券"}), "broker")
 
     def test_fx_and_trading_unit_apply_once(self):
         factor, gap = trading_multiple_basis({
@@ -382,7 +362,7 @@ class OutputAndResearchTests(unittest.TestCase):
         self.assertIn("汇率", missing)
 
     def test_one_item_gap_does_not_block_the_next_and_history_enters_the_prompt(self):
-        inputs = {"security": {"company": "合成银行", "sector": "bank", "ticker": "600036.SH"},
+        inputs = {"security": {"company": "合成银行", "ticker": "600036.SH"},
                   "valuation_date": "2026-12-15"}
         history = {
             "gaps": [], "years": [2026, 2027, 2028], "annual_count": 3, "interim_reference": None,

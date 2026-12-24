@@ -70,13 +70,7 @@ def _dossier_instructions(ctx: RunContext[AnalystDeps]) -> str:
 
 
 def _uses_pb_prompt(snapshot: dict) -> bool:
-    display = snapshot.get("display") or {}
-    return (
-        snapshot.get("business_type") == "financial"
-        or snapshot.get("method") == "pb"
-        or (snapshot.get("valuation") or {}).get("method") == "pb"
-        or "eps_y1" not in display
-    )
+    return snapshot.get("method") == "pb"
 
 
 def _pb_body_instructions(deps: AnalystDeps) -> str:
@@ -376,7 +370,8 @@ def _format_financial_pack(snapshot: dict, spec: dict) -> str:
         keys = ("period_label", "report_date", "publish_date", "revenue_yi", "parent_net_profit_yi",
                 "operating_items", "common_equity_yi", "common_bvps", "roe")
         payload.update({
-            "行业": snapshot.get("sw_industry") or snapshot.get("sector"),
+            "行业": snapshot.get("industry_levels"),
+            "主营业务": snapshot.get("main_business"),
             "单位": "亿元，股数为百万股，比例为小数，报价币种见估值结果",
             "年度实际": [_select(row, *keys) for row in inputs.get("historical_annual", [])],
             "中期实际": _select(inputs.get("latest_interim") or {}, *keys),

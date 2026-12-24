@@ -25,7 +25,7 @@ class ResumeTests(unittest.TestCase):
                            {"period": "2026Q3", "value": 23.36, "source": "中期"},
                        ]}],
         }
-        inputs = {"security": {"company": "招商银行", "sector": "bank", "ticker": "600036.SH"},
+        inputs = {"security": {"company": "招商银行", "ticker": "600036.SH"},
                   "valuation_date": "2026-12-18"}
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -83,10 +83,10 @@ class ResumeTests(unittest.TestCase):
             self.assertEqual(resolve_run_path(new, relative).read_bytes(), b"workbook")
             with self.assertRaises(ValueError):
                 resolve_run_path(new, "../outside.xlsx")
-    def test_pre_routing_checkpoint_reaches_pe_with_original_stage_keys(self):
+    def test_routed_checkpoint_reaches_pe_with_original_stage_keys(self):
         with TemporaryDirectory() as directory:
             run_dir = Path(directory).resolve()
-            state = new_state("old", ticker="600000", company="旧任务")
+            state = new_state("old", ticker="600000", company="已路由任务", route="corporate")
             state["completed"] = ["historical_financials", "segment_split"]
             save_state(run_dir, state)
             with patch.object(workflow, "_advance", return_value=0) as advance:

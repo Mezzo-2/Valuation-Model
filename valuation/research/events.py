@@ -119,9 +119,8 @@ def _extract_dividend_per_share(text: str) -> float | None:
     return None
 
 
-def _sector_research_queries(company: str, sector: str, target_fy: int) -> list[tuple[str, str]]:
-    """收集分红、股本和业绩等公司事件。行业标签不生成业务检索清单。"""
-    del sector
+def _event_queries(company: str, target_fy: int) -> list[tuple[str, str]]:
+    """收集分红、股本和业绩等公司事件。"""
     return [
         ("announcement", f"{company} 利润分配 分红 {target_fy}"),
         ("announcement", f"{company} 增发 回购 股本变动"),
@@ -347,7 +346,6 @@ def run_pb_research(
     sec = pb_inputs["security"]
     company = sec["company"]
     full_code = sec["canonical_code"]
-    sector = sec["sector"]
     valuation_date = pb_inputs["valuation_date"]
     target_fy = int(pb_inputs["target_fiscal_year"])
 
@@ -360,7 +358,7 @@ def run_pb_research(
     log_root = evidence_dir(run_dir) / "mcp" / "pb_research"
     log_root.mkdir(parents=True, exist_ok=True)
 
-    queries = _sector_research_queries(company, sector, target_fy)
+    queries = _event_queries(company, target_fy)
     raw_hits: list[dict[str, Any]] = []
     retrieval_errors: list[str] = []
 
@@ -418,7 +416,6 @@ def run_pb_research(
         "security": {
             "ticker": sec["ticker"],
             "company": company,
-            "sector": sector,
         },
         "retrieval_status": "ok" if not retrieval_errors else ("partial" if len(retrieval_errors) < len(queries) else "failed"),
         "retrieval_errors": retrieval_errors,

@@ -8,7 +8,7 @@ from valuation.shared.io import dump_json, load_json, logs_dir, safe_segment_fil
 
 
 STATE_NAME = "run_state.json"
-ITEM_STORE_VERSION = 3
+ITEM_STORE_VERSION = 4
 
 
 def load_state(run_dir: Path) -> dict[str, Any]:
@@ -29,9 +29,7 @@ def new_state(
     ticker: str,
     company: str,
     dcf_enabled: bool = True,
-    business_type: str | None = None,
-    industry: dict[str, Any] | None = None,
-    route_evidence: str | None = None,
+    route: str | None = None,
 ) -> dict[str, Any]:
     state: dict[str, Any] = {
         "run_id": run_id,
@@ -39,6 +37,7 @@ def new_state(
         "ticker": ticker,
         "company": company,
         "dcf_enabled": dcf_enabled,
+        "route": route,
         "current_stage": "init",
         "status": "running",
         "completed": [],
@@ -46,12 +45,6 @@ def new_state(
         "workbook": None,
         "dossier": None,
     }
-    if business_type is not None:
-        state["business_type"] = business_type
-    if industry is not None:
-        state["industry"] = industry
-    if route_evidence is not None:
-        state["route_evidence"] = route_evidence
     return state
 
 

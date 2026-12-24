@@ -50,8 +50,7 @@ class FinancialEarningsTests(unittest.TestCase):
             for y in self.history["years"]])
 
     def test_sector_components_and_signed_reconciliation(self):
-        for sector, name in (("bank", "利息净收入"), ("broker", "手续费及佣金净收入"), ("insurance", "保险服务收入")):
-            self.inputs["security"]["sector"] = sector
+        for name in ("利息净收入", "手续费及佣金净收入", "保险服务收入"):
             for r in [*self.inputs["historical_annual"], self.inputs["latest_interim"]]:
                 r["operating_items"] = {name: 3500, "投资收益": 80, "所得税费用": 50, "营业总成本": 9999}
             lines = operating_history(self.inputs)["lines"]
@@ -252,7 +251,7 @@ class FinancialEarningsTests(unittest.TestCase):
     def test_common_scheduler_resume_and_one_card_repair(self):
         for file, data in (("route_evidence", {}), ("pb_inputs", self.inputs), ("pb_research", self.research)):
             dump_json(self.root / f"{file}.json", data)
-        state = new_state("test", ticker="600036", company="合成银行", business_type="financial")
+        state = new_state("test", ticker="600036", company="合成银行", route="finance")
         state["completed"] = ["historical_financials"]
         model = TestModel(custom_output_args={**self.args, "assumptions": [
             {**driver, "direction": "正" if driver["value"] > 0 else "负" if driver["value"] < 0 else "零"}
@@ -330,7 +329,7 @@ class ForecastRepairTests(unittest.TestCase):
     def test_old_empty_card_is_not_reused_and_one_gap_does_not_sum_partial_lines(self):
         from valuation.forecast.financial.earnings import Card, consolidate, forecast_lines
 
-        inputs = {"security": {"company": "合成银行", "sector": "bank", "ticker": "600036.SH"},
+        inputs = {"security": {"company": "合成银行", "ticker": "600036.SH"},
                   "valuation_date": "2026-12-15", "consensus_forecast": {"2026": {"parent_net_profit_median_yi": 2000}}}
         history = {
             "gaps": [], "years": [2026, 2027, 2028], "annual_count": 3, "interim_reference": None,

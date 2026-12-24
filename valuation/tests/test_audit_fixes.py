@@ -225,7 +225,7 @@ class CompanyInfoTests(unittest.TestCase):
         price = {
             "data": [
                 {
-                    "standardized_info": {"snapshotDate": "2026-09-21"},
+                    "standardized_info": {"snapshotDate": "2026-09-21", "stockFullCode": "300750.SZ"},
                     "regular_market": {"latestPrice": "372.00"},
                     "period_change": {
                         "pctChange": "-0.83%",
@@ -249,7 +249,7 @@ class CompanyInfoTests(unittest.TestCase):
         market = info["market"]
         self.assertEqual(profile["short_name"], "宁德时代")
         self.assertEqual(profile["legal_representative"], "曾毓群")
-        self.assertEqual(profile["sw_industry"], "电力设备 / 电池 / 锂电池")
+        self.assertEqual(profile["industry_levels"], ["电力设备", "电池", "锂电池"])
         for key in (
             "legal_name",
             "listing_date",
@@ -262,7 +262,7 @@ class CompanyInfoTests(unittest.TestCase):
         self.assertAlmostEqual(market["chg_1d"], -0.0083)
         self.assertAlmostEqual(market["mcap_yi"], 13855.7911)
         labels = [label for label, _ in profile_rows(info)]
-        self.assertEqual(labels, ["公司简称", "A股代码", "申万行业", "主营业务", "法定代表人"])
+        self.assertEqual(labels, ["公司简称", "证券代码", "行业", "主营业务", "法定代表人"])
         self.assertTrue(all(not row[2] or isinstance(row[1], float) for row in market_rows(info)))
 
 

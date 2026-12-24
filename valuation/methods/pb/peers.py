@@ -18,15 +18,3 @@ def filter_peer_candidates(
         seen.add(token)
         out.append((token, str(name or "").strip()))
     return out
-
-
-def select_peer_candidates(
-    sector: str,
-    subsector: str,
-    ticker: str,
-    *,
-    candidates: list[tuple[str, str]] | None = None,
-) -> list[tuple[str, str]]:
-    """过滤同业候选并剔除标的同一发行人；动态提名由编排层调用 peer_agent 注入。"""
-    del sector, subsector
-    return filter_peer_candidates(candidates or [], ticker)

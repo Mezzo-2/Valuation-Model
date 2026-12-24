@@ -248,8 +248,10 @@ class _ExcelEvaluator:
                     if is_finite_number(v):
                         cnt += 1
             return cnt
-        if fname == "MEDIAN":
+        if fname in {"AVERAGE", "MEDIAN"}:
             nums = [float(v) for a in args for v in self._expand_range(sheet_name, a) if is_finite_number(v)]
+            if fname == "AVERAGE":
+                return sum(nums) / len(nums)
             return percentile_inc(nums, 0.5)
         if fname == "PERCENTILE.INC":
             nums = [float(v) for v in self._expand_range(sheet_name, args[0]) if is_finite_number(v)]
@@ -404,7 +406,19 @@ def certify_pb_workbook(run_dir: Path, workbook_file: Path) -> dict[str, Any]:
         _check_close(f"{target_fy}E 期末普通股权益", "权益预测", f"{target_col}{r_end_eq}", target_roll["ending_common_equity_yi"])
         _check_close(f"{target_fy}E 普通股BVPS", "权益预测", f"{target_col}{r_bvps}", target_roll["bvps"])
 
-    # 相对估值预测页：三档目标价与空间
+    # 相对估值预测页：核心池统计及三档目标价与空间
+    peer_results = results["peers"]
+    core_pbs = [peer["actual_pb"] for peer in peer_results["candidates"] if peer["in_core_pool"]]
+    for label, expected in (
+        ("核心池均值", sum(core_pbs) / len(core_pbs) if core_pbs else None),
+        ("核心池中位数", peer_results["p50"]),
+    ):
+        row = _find_row(ws_rel, label)
+        if row is None:
+            calc_fails.append(f"相对估值预测页缺少「{label}」")
+        else:
+            _check_close(label, "相对估值预测", f"B{row}", expected)
+
     for key, label in (("bear", "悲观"), ("neutral", "中性"), ("bull", "乐观")):
         r_sc = _find_row(ws_rel, label)
         if r_sc is None:
@@ -427,7 +441,7 @@ def certify_pb_workbook(run_dir: Path, workbook_file: Path) -> dict[str, Any]:
 
     return {
         "schema_version": 1,
-        "business_type": "financial",
+        "method": "pb",
         "valuation_status": results["valuation_status"],
         "workbook": str(workbook_file),
         "pass": len(calc_fails) == 0,

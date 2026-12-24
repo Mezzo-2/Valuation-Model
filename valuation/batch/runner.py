@@ -149,7 +149,7 @@ def verified_result(batch_dir: Path, run_dir: Path, ticker: str) -> dict:
         if not artifact.is_file() or artifact.stat().st_size == 0:
             raise ValueError(f"缺少有效产物 {artifact.name}")
     snapshot = load_json(artifacts_dir(run_dir) / "snapshot.json")
-    if state.get("business_type") == "financial" or snapshot.get("method") == "pb":
+    if state["route"] == "finance":
         if snapshot.get("ticker") != ticker:
             raise ValueError("P/B 估值快照股票代码不匹配")
         v_status = snapshot.get("valuation_status") or "insufficient_data"

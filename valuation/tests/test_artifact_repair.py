@@ -180,7 +180,7 @@ class ArtifactRepairTests(unittest.TestCase):
         recovered = load_json(self.root / "segment_split_notes.json")["final_segments"][0]
         self.assertFalse(recovered.get("预测方法"))
         self.assertNotIn("why_method", recovered)
-        state = new_state("test", ticker="000001", company="示例公司")
+        state = new_state("test", ticker="000001", company="示例公司", route="corporate")
         state["completed"] = pipeline.STAGES.copy()
         dump_json(self.root / "dcf_inputs.json", {"previous": True})
         pipeline.check_artifacts(self.root, state)
@@ -211,7 +211,7 @@ class ArtifactRepairTests(unittest.TestCase):
         self.assertEqual(signal.exception.code, MAPPING_READY)
         proposal = load_json(mapping_proposal_path(self.root))
         self.assertEqual(load_json(self.root / "split_plan.json"), plan)
-        state = new_state("test", ticker="000001", company="示例公司")
+        state = new_state("test", ticker="000001", company="示例公司", route="corporate")
         state["completed"] = pipeline.STAGES.copy()
         with patch.object(pipeline, "check_artifacts"):
             self.assertEqual(workflow._advance(self.root, state), 0)
@@ -230,7 +230,7 @@ class ArtifactRepairTests(unittest.TestCase):
         self.assertFalse(mapping_proposal_path(self.root).exists())
 
     def test_certify_rebuilds_missing_workbook_then_preserves_formula_failure(self):
-        state = new_state("test", ticker="000001", company="示例公司")
+        state = new_state("test", ticker="000001", company="示例公司", route="corporate")
         state["completed"] = pipeline.STAGES[:-1]
         state["workbook"] = str(self.root / "model.xlsx")
         save_state(self.root, state)

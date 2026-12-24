@@ -11,7 +11,7 @@ from valuation.shared.state import save_failure, save_state
 
 
 def execute(args: argparse.Namespace, parser: argparse.ArgumentParser, run_dir: Path, state: dict) -> int:
-    if state.get("business_type") == "financial" and args.rebuild_only:
+    if state["route"] == "finance" and args.rebuild_only:
         from valuation.financial_stages import rebuild_pb
         return rebuild_pb(run_dir, state)
     mapping_input = None
@@ -47,7 +47,7 @@ def execute(args: argparse.Namespace, parser: argparse.ArgumentParser, run_dir: 
 
 def _advance(run_dir: Path, state: dict) -> int:
     state.setdefault("completed", [])
-    financial = state.get("business_type") == "financial"
+    financial = state["route"] == "finance"
     if financial:
         from valuation import financial_stages as plan
     else:

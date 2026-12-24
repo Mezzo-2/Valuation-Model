@@ -36,7 +36,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--method",
         choices=("auto", "pe", "pb"),
         default="auto",
-        help="估值流程：auto（按证券与行业自动分流）、pe（普通企业 P/E）、pb（金融 P/B）",
+        help="估值流程：auto（由路由 Agent 选择流程）、pe（普通企业 P/E）、pb（金融 P/B）",
     )
     parser.add_argument("--annual-parent-mapping", type=Path, help="读入有披露依据的年度分部映射 JSON（仅 PE 流程）")
     parser.add_argument("--rebuild-only", action="store_true")
@@ -85,7 +85,7 @@ def _record_route_failure(run_dir: Path, state: dict[str, Any], exc: BaseExcepti
     }
     state["current_stage"] = "route"
     state["status"] = "failed"
-    state["business_type"] = "pending"
+    state["route"] = None
     state["failure"] = failure
     save_state(run_dir, state)
     dump_json(logs_dir(run_dir) / "repair" / "route" / "stage_failure.json", failure)
@@ -116,10 +116,12 @@ def main(argv: list[str] | None = None) -> int:
             state = load_state(run_dir)
         else:
             state = new_state(run_id, ticker=args.ticker, company=args.name,
-                              dcf_enabled=not args.pe_only, business_type="pending")
+                              dcf_enabled=not args.pe_only)
             state["requested_method"] = args.method
-        if state.get("business_type") == "pending":
+        if state["route"] is None:
             method = state.get("requested_method", args.method) if args.method == "auto" else args.method
+            state["requested_method"] = method
+            state["current_stage"] = "route"
             save_state(run_dir, state)
             try:
                 evidence = classify_security(
@@ -131,11 +133,11 @@ def main(argv: list[str] | None = None) -> int:
                 _record_route_failure(run_dir, state, exc)
                 print(f"route FAIL: {exc}")
                 return 1
-            state.update(industry=evidence["industry"], route_evidence="route_evidence.json",
-                         business_type=evidence["business_type"])
+            state.update(route=evidence["route"], route_reason=evidence["reason"],
+                         route_evidence="route_evidence.json")
             state.pop("failure", None)
             state["market"] = evidence.get("market_type")
-        financial = state.get("business_type") == "financial"
+        financial = state["route"] == "finance"
         if args.resume and args.method != "auto" and args.method != ("pb" if financial else "pe"):
             parser.error("续跑不能切换已有财务口径，请新建任务")
         if financial:

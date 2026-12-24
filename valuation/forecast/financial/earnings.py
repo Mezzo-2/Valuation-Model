@@ -51,7 +51,6 @@ class Card(BaseModel):
 
 
 def operating_history(inputs: dict, notes: dict | None = None) -> dict:
-    sector = inputs["security"].get("sector") or ""
     from valuation.financial_data.research_view import clean_operating_items
 
     annual = []
@@ -77,7 +76,7 @@ def operating_history(inputs: dict, notes: dict | None = None) -> dict:
     plan_items = None
     if notes:
         plan_items = list(notes.get("final_segments") or notes.get("items") or [])
-    history["lines"], history["unavailable"] = historical_lines(sector, annual, plan_items=plan_items)
+    history["lines"], history["unavailable"] = historical_lines(annual, plan_items=plan_items)
     interims = list((interim or {}).get("interim_history") or ([interim] if interim else []))
     for line in history["lines"]:
         line["comparables"] = _line_comparables(line, annual, interims)
@@ -325,7 +324,6 @@ def forecast_lines(inputs: dict, history: dict, research: dict, root: Path, *, m
             "item_id": name,
             "name": name,
             "company": sec.get("company") or "",
-            "sector": sec["sector"],
             "run_dir": root,
             "years": history["years"],
             "events": events,
@@ -398,7 +396,7 @@ def forecast_one_line(request: dict) -> dict:
     root = request["run_dir"]
     sec = inputs["security"]
     material = dict(
-        company=sec["company"], sector=sec["sector"], date=inputs["valuation_date"],
+        company=sec["company"], date=inputs["valuation_date"],
         history={k: v for k, v in history.items() if k != "lines"},
         annual_actual=list(line.get("actual") or []),
         balance_date=(history.get("interim_reference") or {}).get("report_date"),

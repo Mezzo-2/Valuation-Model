@@ -23,7 +23,7 @@ from valuation.financial_data.common_equity import (
 )
 from valuation.financial_data.fiscal import align_forecast_window, fiscal_period_ends, fiscal_year_of, year_end_of
 from valuation.financial_data.latest import select_fields
-from valuation.routing import canonical_a_full_code, listing_market, parse_a_share_code
+from valuation.shared.markets import canonical_a_full_code, listing_market, parse_a_share_code
 from valuation.forecast.financial.schema import SCHEMA_VERSION, is_finite_number
 from valuation.shared.io import dump_json, load_json, logs_dir
 
@@ -716,9 +716,8 @@ def collect_and_normalize_pb_inputs(
     full_code = canonical_a_full_code(ticker)
     code6, _ = parse_a_share_code(full_code)
     target_code = canonical_code(ticker)
-    industry = route_evidence.get("industry") or {}
-    sector = industry["sector"]
-    subsector = industry.get("subsector") or sector
+    industry_levels = route_evidence.get("industry_levels") or []
+    main_business = route_evidence.get("main_business") or ""
 
     # 同业候选由估值层传入。未传入时不在预测模块里自行选池。
     if peer_candidates is None:
@@ -786,7 +785,7 @@ def collect_and_normalize_pb_inputs(
             fallback=(target_quote or {}).get("total_shares_m"), year_end=year_end,
         )
         from valuation.financial_data.validate import financial_questions
-        questions = financial_questions(target_annuals, target_interim, sector, hist_years)
+        questions = financial_questions(target_annuals, target_interim, hist_years)
         if questions:
             extra = fetch_missing_statements(api, run_dir, ticker, valuation_date, questions, queries=[target_code])
             if extra:
@@ -795,7 +794,7 @@ def collect_and_normalize_pb_inputs(
                     target_rows, hist_years, interim_specs, valuation_date,
                     fallback=(target_quote or {}).get("total_shares_m"), year_end=year_end,
                 )
-                questions = financial_questions(target_annuals, target_interim, sector, hist_years)
+                questions = financial_questions(target_annuals, target_interim, hist_years)
         dump_json(run_dir / "financial_data" / "questions.json", questions)
         additions = supplement(api, run_dir, ticker=ticker, company=company, as_of=valuation_date,
                                tasks=questions, model=financial_model) if questions else []
@@ -836,7 +835,7 @@ def collect_and_normalize_pb_inputs(
             "historical_annual": target_annuals, "latest_interim": target_interim,
             "latest": (target_interim or {}).get("field_selection") or {},
             "ticker": ticker, "company": company, "full_code": target_code, "market_type": listed_market,
-            "business_type": "financial", "industry": industry,
+            "industry_levels": industry_levels, "main_business": main_business,
             "currency": reporting or quote_currency or ("CNY" if listed_market == "A" else ""),
             "reporting_currency": reporting,
             "trading_currency": quote_currency or reporting,
@@ -877,7 +876,7 @@ def collect_and_normalize_pb_inputs(
             p_rows = select_rows(all_fin, p_code, valuation_date)
             p_annuals, p_interim = _periods(p_rows, hist_years, interim_specs, valuation_date,
                                            fallback=(p_quote or {}).get("total_shares_m"))
-            p_questions = financial_questions(p_annuals, p_interim, None, hist_years)
+            p_questions = financial_questions(p_annuals, p_interim, hist_years)
             if p_questions:
                 extra = fetch_missing_statements(api, run_dir, p_code, valuation_date, p_questions, queries=[p_key])
                 if extra:
@@ -907,7 +906,6 @@ def collect_and_normalize_pb_inputs(
                 "ticker": p_code,
                 "code6": p_c6,
                 "name": p_name,
-                "subsector": subsector,
                 "market": p_quote or {"price": None, "valuation_date": "", "currency": (p_quote or {}).get("currency") or ""},
                 "historical_annual": p_annuals,
                 "latest_interim": p_interim,
@@ -937,9 +935,8 @@ def collect_and_normalize_pb_inputs(
             "company": company,
             "matched_name": route_evidence.get("matched_name") or company,
             "market_type": listed_market,
-            "sector": sector,
-            "subsector": subsector,
-            "sw_industry": industry.get("sw_industry", ""),
+            "industry_levels": industry_levels,
+            "main_business": main_business,
         },
         "market": market_view if target_quote else {
             "full_code": full_code,
@@ -1096,7 +1093,6 @@ def collect_pb_peers(
         return []
     sec = inputs.get("security") or {}
     ticker = str(sec.get("ticker") or "")
-    subsector = str(sec.get("subsector") or sec.get("sector") or "")
     valuation_date = str(inputs.get("valuation_date") or datetime.now().strftime("%Y-%m-%d"))
     target_fy = int(inputs.get("target_fiscal_year") or int(valuation_date[:4]))
     forecast_years = [int(y) for y in (inputs.get("forecast_years") or [target_fy, target_fy + 1, target_fy + 2])]
@@ -1164,7 +1160,6 @@ def collect_pb_peers(
                 "ticker": p_code,
                 "code6": p_c6,
                 "name": p_name,
-                "subsector": subsector,
                 "market": p_quote or {"price": None, "valuation_date": "", "currency": (p_quote or {}).get("currency") or ""},
                 "historical_annual": p_annuals,
                 "latest_interim": p_interim,

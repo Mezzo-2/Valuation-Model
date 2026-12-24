@@ -8,12 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from valuation.methods.pb.calculate import calculate_pb
-from valuation.methods.pb.peers import select_peer_candidates
+from valuation.methods.pb.peers import filter_peer_candidates
 from valuation.forecast.financial.financials import collect_and_normalize_pb_inputs, load_inputs
 from valuation.forecast.financial.equity import build_pb_forecast
 from valuation.report.financial import write_pb_dossier
 from valuation.research.events import run_pb_research
-from valuation.routing import classify_security
 from valuation.forecast.financial.schema import (
     validate_forecast,
     validate_inputs,
@@ -29,7 +28,9 @@ from valuation.shared.io import (
     logs_dir,
     relative_run_path,
     resolve_run_path,
+    runtime_dir,
 )
+from valuation.shared.markets import stock_listing_key
 from valuation.report.workbook import WorkbookArtifactError
 from valuation.shared.state import CertificationFailure, save_failure, save_state
 
@@ -230,6 +231,18 @@ def _certify_pb(
     return calc_fails
 
 
+def _retain_pb_core(forecast: dict[str, Any], core: list[dict[str, Any]]) -> None:
+    selected = {
+        stock_listing_key(item["ticker"]): item["note"]
+        for item in core if item.get("ticker")
+    }
+    peers = []
+    for peer in forecast.get("peers") or []:
+        if (ticker := peer.get("ticker")) and (key := stock_listing_key(ticker)) in selected:
+            peers.append({**peer, "note": selected[key]})
+    forecast["peers"] = peers
+
+
 def rebuild_pb(run_dir: Path, state: dict[str, Any]) -> int:
     """仅用本地已落盘的 pb_inputs / pb_research / pb_forecast 重算结果、工作簿、底稿与验表。"""
     print("== pb rebuild-only ==", flush=True)
@@ -248,6 +261,14 @@ def rebuild_pb(run_dir: Path, state: dict[str, Any]) -> int:
     research_fp = _file_sha256(run_dir / "pb_research.json")
     if fp_map.get("research_sha256") and research_fp and fp_map["research_sha256"] != research_fp:
         raise ValueError("pb_research.json 已变更，请先重新执行 forecast 阶段后再重建")
+
+    judgment_path = runtime_dir(run_dir) / "pb_peer_judgment.json"
+    if judgment_path.is_file():
+        judgment = load_json(judgment_path)
+        override = forecast.get("target_pb_override") or {}
+        if "core" in judgment and override.get("value") is not None and override.get("basis") == judgment.get("basis"):
+            _retain_pb_core(forecast, judgment["core"])
+            dump_json(run_dir / "pb_forecast.json", forecast)
 
     results = calculate_pb(inputs, forecast)
     validate_results(results)
@@ -362,14 +383,7 @@ def run_stage(
 ) -> None:
     fp_map = state.setdefault("pb_fingerprints", {})
     if stage == "historical_financials":
-        if not (run_dir / "route_evidence.json").is_file():
-            evidence = classify_security(
-                state["ticker"], state["company"], run_dir=run_dir, mcp=mcp, forced_method="pb",
-            )
-            state["industry"] = evidence["industry"]
-            state["route_evidence"] = "route_evidence.json"
-        else:
-            evidence = load_json(run_dir / "route_evidence.json")
+        evidence = load_json(run_dir / "route_evidence.json")
         try:
             validate_inputs(load_inputs(run_dir))
         except Exception:
@@ -448,23 +462,10 @@ def run_stage(
             raise ValueError("季度起算预测不能编译年度模型，请重做经营预测")
         peer_rows = forecast.get("peers") or inputs.get("peers") or []
         if not peer_rows and (run_dir / "earnings.json").is_file():
-            sec = inputs.get("security") or {}
-            sector = str(sec.get("sector") or "")
-            subsector = str(sec.get("subsector") or sector)
             from valuation.methods.pe.peer_valuation.peer_agent import nominate_pb_peers
             from valuation.forecast.financial.financials import collect_pb_peers
-            nominated = nominate_pb_peers(
-                {
-                    "ticker": state["ticker"],
-                    "company": state.get("company") or state["ticker"],
-                    "market_type": state.get("market") or "",
-                    "sector": sector,
-                    "subsector": subsector,
-                },
-                run_dir=run_dir,
-                mcp=mcp,
-            )
-            candidates = select_peer_candidates(sector, subsector, state["ticker"], candidates=nominated)
+            nominated = nominate_pb_peers(inputs["security"], run_dir=run_dir, mcp=mcp)
+            candidates = filter_peer_candidates(nominated, state["ticker"])
             if candidates:
                 collect_pb_peers(inputs, candidates, run_dir=run_dir, mcp=mcp)
                 research = load_json(run_dir / "pb_research.json")
@@ -488,26 +489,7 @@ def run_stage(
                     "basis": pb_judgment["basis"],
                     "event_refs": pb_judgment.get("event_refs") or [],
                 }
-                reason_by_key: dict[str, str] = {}
-                for item in pb_judgment.get("core") or []:
-                    if not isinstance(item, dict):
-                        continue
-                    reason = str(item.get("note") or item.get("reason") or "").strip()
-                    if not reason:
-                        continue
-                    for k in (item.get("ticker"), item.get("name")):
-                        if k:
-                            reason_by_key[str(k).strip().upper()] = reason
-                if reason_by_key:
-                    for p in forecast.get("peers") or []:
-                        if not isinstance(p, dict):
-                            continue
-                        matched = (
-                            reason_by_key.get(str(p.get("ticker") or "").strip().upper())
-                            or reason_by_key.get(str(p.get("name") or "").strip().upper())
-                        )
-                        if matched:
-                            p["note"] = matched
+                _retain_pb_core(forecast, pb_judgment["core"])
                 dump_json(run_dir / "pb_forecast.json", forecast)
         results = calculate_pb(inputs, forecast)
         validate_results(results)

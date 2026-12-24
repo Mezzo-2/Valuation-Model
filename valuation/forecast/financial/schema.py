@@ -7,18 +7,6 @@ from typing import Any
 
 SCHEMA_VERSION = 1
 
-VALID_SECTORS = frozenset({"bank", "insurance", "broker"})
-VALID_SUBSECTORS = frozenset({
-    "state_owned_bank",
-    "joint_stock_bank",
-    "regional_bank",
-    "bank",
-    "life_insurance",
-    "p_and_c_insurance",
-    "comprehensive_insurance",
-    "broker",
-})
-
 VALID_VALUATION_STATUSES = frozenset({
     "forward_valued",
     "actual_only",
@@ -26,17 +14,6 @@ VALID_VALUATION_STATUSES = frozenset({
 })
 
 VALID_VALUE_TAGS = frozenset({"actual", "derived", "estimated", "missing"})
-
-SUBSECTOR_LABELS: dict[str, str] = {
-    "state_owned_bank": "国有大型银行",
-    "joint_stock_bank": "股份制银行",
-    "regional_bank": "城农商行",
-    "bank": "银行",
-    "life_insurance": "寿险",
-    "p_and_c_insurance": "财险",
-    "comprehensive_insurance": "综合保险",
-    "broker": "证券",
-}
 
 MIN_CORE_PEERS = 3
 

@@ -18,7 +18,7 @@ from valuation.methods.pb.calculate import trading_multiple_basis
 from valuation.research.items.brief_agent import prepare
 from valuation.research.items.financial_methods import questions
 from valuation.research.split.split_agent import _caliber_search_instructions, SplitAgentDeps
-from valuation.routing import _match_stock_row
+from valuation.financial_data.company_info import match_stock_row
 from valuation.tests.test_pb_valuation import _synthetic_inputs_and_forecast
 
 
@@ -58,10 +58,10 @@ class IdentityAndFxTests(unittest.TestCase):
             {"standardized_info": {"stockFullCode": "usHSBC", "stockShortName": "汇丰控股"}},
             {"standardized_info": {"stockFullCode": "hk00005", "stockShortName": "汇丰控股"}},
         ]
-        picked = _match_stock_row(rows, "00005.HK")
+        picked = match_stock_row(rows, "00005.HK")
         self.assertEqual(picked["standardized_info"]["stockFullCode"], "hk00005")
-        only_us = _match_stock_row(rows[:1], "00005.HK")
-        self.assertIsNone(only_us)
+        only_us = match_stock_row(rows[:1], "00005.HK")
+        self.assertFalse(only_us)
         self.assertEqual(canonical_code("00005.HK"), "hk00005")
 
     def test_usd_to_hkd_multiple_uses_cross_rate_once(self):
@@ -514,7 +514,7 @@ class ShareRecallTests(unittest.TestCase):
             "common_bvps": 57.67, "ending_shares_m": 18107.641995,
             "ending_shares_basis": "缺少期末股本，暂用参考股数并假设期间股本持平",
         }
-        tasks = financial_questions(annuals, interim, None, [2025])
+        tasks = financial_questions(annuals, interim, [2025])
         self.assertIn("期末普通股股数", tasks["2025A"])
         self.assertIn("其他权益工具", tasks["2025A"])
         self.assertIn("期末普通股股数", tasks["2026Q3"])

@@ -41,7 +41,7 @@ class FinancialDataTests(TestCase):
             "ticker": "600016.SH", "name": "民生银行", "latest_interim": interim,
             "historical_annual": [{"fiscal_year": 2025, "common_equity_yi": 5000, "ending_shares_m": 43000}],
             "consensus_forecast": {"2026": {"parent_net_profit_median_yi": 300}},
-        }, 2026, "bank")
+        }, 2026)
         self.assertTrue(peer["eligible"])
         self.assertAlmostEqual(peer["equity_roll"]["ending_common_shares_m"], 43782.418502)
         self.assertIn("披露日 2026-08-29", peer["note"])
@@ -116,7 +116,7 @@ class FinancialDataTests(TestCase):
             self.assertEqual(data["historical_cashflow"]["2025A"]["da"], 5)
             self.assertNotIn("company_finance_search", [call.args[0] for call in api.call.call_args_list])
 
-    def test_identified_foreign_bank_does_not_require_industrial_forecast_inputs(self):
+    def test_company_industry_does_not_skip_available_corporate_history(self):
         from valuation.financial_data.fetch import fetch_facts
         from valuation.corporate_stages import _check_financial_inputs
 
@@ -125,7 +125,7 @@ class FinancialDataTests(TestCase):
             api = Mock()
             responses = {
                 "company_finance_search": {"code": 0, "data": [
-                    _row(y, {"营业收入": "100亿美元"}, code="hk00005") for y in (2023, 2024, 2025)
+                    _row(y, {"营业总收入": "100亿元人民币"}, code="hk00005") for y in (2023, 2024, 2025)
                 ]},
                 "pricePerformance": {"data": []},
                 "get_stock_details": {"data": [{
@@ -136,13 +136,13 @@ class FinancialDataTests(TestCase):
             api.call.side_effect = lambda tool, args: responses.get(tool, [])
             with patch("valuation.financial_data.disclosure_agent.supplement", return_value=[]):
                 facts = fetch_facts(root, ticker="hk00005", company="示例", mcp=api)
-            self.assertEqual(facts["foreign_financial_sector"], "bank")
+            self.assertEqual(facts["company_info"]["profile"]["industry_levels"], ["金融业", "银行"])
             self.assertTrue(facts["model_gaps"])
             self.assertGreaterEqual(api.call.call_count, 3)
             dump_json(root / "facts.json", facts)
             state = {"completed": ["historical_financials"]}
             _check_financial_inputs(root, state)
-            self.assertIn("segment_split", state["skipped_financial_stages"])
+            self.assertEqual(state["skipped_financial_stages"], ["peer_valuation", "dcf"])
 
     def test_missing_historical_revenue_publishes_partial_result(self):
         from valuation.batch.runner import verified_result
@@ -156,7 +156,7 @@ class FinancialDataTests(TestCase):
             facts["financial_data_version"] = 1
             dump_json(run / "facts.json", facts)
             from valuation.shared.state import ITEM_STORE_VERSION
-            state = {"ticker": "600036", "company": "示例", "completed": ["historical_financials"], "item_store_version": ITEM_STORE_VERSION}
+            state = {"route": "corporate", "ticker": "600036", "company": "示例", "completed": ["historical_financials"], "item_store_version": ITEM_STORE_VERSION}
             self.assertEqual(_advance(run, state), 0)
             result = verified_result(batch, run, "600036")
             self.assertEqual(result["status"], "insufficient_data")

@@ -24,7 +24,6 @@ class DcfDraft(BaseModel):
     capital_cost: dict
     bridge: dict[str, float | None] | None = None
     period_end_dates: dict[str, str]
-    financial_company: bool = False
     evidence: dict[str, dict[str, str]] = Field(default_factory=dict, description='可沿用原来源；其他参数的详细理由选填')
     capex_note: str = Field(description='简短说明三年及稳态Capex取值、主要投入和范围；无明确计划时注明估计')
     capex_sources: list[str] = Field(default_factory=list, description='实际展开读取的来源ref；未查到直接材料时可为空，不虚构引用')
@@ -54,7 +53,7 @@ agent = Agent(output_type=DcfDraft, deps_type=DcfDeps, retries=1, instructions="
 【关键财务约束】
 1. 统一口径：金额均为报表币种亿元，比率均为小数。cashflow 每年须含 da_ratio、capex_ratio、nwc_ratio、tax_rate、ebit_adjustment；terminal 须含 growth、ebit_margin、tax_rate、da_ratio、capex_ratio、nwc_ratio。
 2. 现金流与 WACC：Capex 投入为正数，不重复扣除资本化研发或租赁；经营税率与债务税盾分开设置，Rf 和 Beta 优先沿用提供值，WACC 须严格大于永续增长率 g（三年比率可相同，不刻意制造波动）。
-3. 价值桥接：7 项均须给数值，优先采用估值日前最近一期已披露的货币资金、受限现金、有息借款（流动+非流动借款，不含无息经营负债）及少数股东权益；无单独依据的非经营资产或其他索取权可设为 0，并在 evidence 中按 bridge.字段名 记录 source、date、rationale（推算项标 kind=estimate）。多地上市直接沿用归属地行情与总股本，金融企业标记 financial_company=true。
+3. 价值桥接：7 项均须给数值，优先采用估值日前最近一期已披露的货币资金、受限现金、有息借款（流动+非流动借款，不含无息经营负债）及少数股东权益；无单独依据的非经营资产或其他索取权可设为 0，并在 evidence 中按 bridge.字段名 记录 source、date、rationale（推算项标 kind=estimate）。多地上市直接沿用归属地行情与总股本。
 4. 独立定位：DCF 用于与 PE 主估值交叉验证，请以客观财务假设独立计算，不为向 PE 靠拢人为调节参数；rationale 用简短中文概括核心驱动与限制即可，不复述字段名。""")
 
 
@@ -195,7 +194,7 @@ def propose(spec, collected, *, mcp=None, run_dir=None, model=None, use_previous
     if errors:
         missing = missing_bridge(draft['bridge'])
         bridge_context = ''
-        if missing and not draft['financial_company']:
+        if missing:
             docs = (bridge_disclosures(facts, records, missing, mcp, log_dir)
                     if mcp is not None and log_dir is not None else [])
             bridge_context = ('\n待补的价值桥接项目：' + json.dumps(missing, ensure_ascii=False)

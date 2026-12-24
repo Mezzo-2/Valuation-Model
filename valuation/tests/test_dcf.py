@@ -150,11 +150,8 @@ class DcfMathTests(unittest.TestCase):
         self.assertGreater(result['sensitivity']['prices'][2][4], result['sensitivity']['prices'][2][0])
         self.assertLess(result['sensitivity']['prices'][4][2], result['sensitivity']['prices'][0][2])
 
-    def test_financial_company_is_unavailable_and_multi_listed_uses_current_market(self):
+    def test_multi_listed_uses_current_market(self):
         spec, inputs = case()
-        inputs['financial_company'] = True
-        self.assertEqual(calculate_dcf(spec,inputs)['status'],'unavailable')
-        inputs['financial_company'] = False
         inputs['multiple_share_classes'] = True
         self.assertEqual(calculate_dcf(spec,inputs)['status'],'estimated')
         self.assertIn('price',calculate_dcf(spec,inputs))
@@ -270,7 +267,7 @@ class DcfResumeTests(unittest.TestCase):
         from valuation.cli import main
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            state = new_state('old',ticker='002230',company='科大讯飞')
+            state = new_state('old',ticker='002230',company='科大讯飞',route='corporate')
             state.pop('dcf_enabled')
             state['completed'] = ['historical_financials','segment_split','peer_valuation','research_dossier','build','certify']
             dump_json(root/'run_state.json',state)

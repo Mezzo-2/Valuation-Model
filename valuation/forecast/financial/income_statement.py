@@ -13,9 +13,8 @@ NETTED_INTEREST_EXPENSE = "利息支出"
 GROSS_INTEREST_INCOME = "利息收入"
 
 
-def historical_lines(sector: str, annual: list[dict], *, plan_items: list | None = None) -> tuple[list[dict], list[str]]:
+def historical_lines(annual: list[dict], *, plan_items: list | None = None) -> tuple[list[dict], list[str]]:
     """按拆分计划或已披露科目形成可加总行。缺一年不删除整项，也不按行业名单裁剪。"""
-    del sector
     lines: list[dict] = []
     unavailable: list[str] = []
     planned = [item for item in (plan_items or []) if isinstance(item, dict) and item.get("name")]

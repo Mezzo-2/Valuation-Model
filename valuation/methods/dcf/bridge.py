@@ -13,7 +13,7 @@ def missing_bridge(bridge):
 
 
 def complete_bridge(facts, inputs, records=()):
-    if not inputs.get('enabled', True) or inputs.get('financial_company'):
+    if not inputs.get('enabled', True):
         return {}
     bridge = inputs.get('bridge') or {}
     missing = missing_bridge(bridge)

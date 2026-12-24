@@ -292,12 +292,17 @@ def _estimate_fields(mcp, root, *, ticker, company, as_of, period, fields, evide
     deps = SearchDeps(mcp, root, ticker, company, as_of, evidence)
 
     def validate(result):
+        expected = set(fields)
         got = {cell.field for cell in result.estimates}
         errors = []
-        if got != set(fields):
-            errors.append("每个缺口都须给出可计算数值和理由")
+        missing = sorted(expected - got)
+        extra = sorted(got - expected)
+        if missing:
+            errors.append(f"缺少待补科目：{', '.join(missing)}")
+        if extra:
+            errors.append(f"存在非待补科目（field 须与待补科目名一致）：{', '.join(extra)}")
         for cell in result.estimates:
-            if cell.field not in fields or not str(cell.reason).strip():
+            if cell.field in expected and not str(cell.reason).strip():
                 errors.append(f"{cell.field} 缺少估算理由")
         if errors:
             raise SchemaError(errors)

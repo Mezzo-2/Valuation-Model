@@ -465,11 +465,19 @@ def _classify_card(deps, draft, facts, filled):
 
 def _nominate_user(deps: NominateDeps) -> str:
     segs = "、".join(_brief_segment_hint(deps))
+    company_profile = (deps.facts.get("company_info") or {}).get("profile") or deps.facts
+    listing_profile = {
+        "上市市场": deps.facts.get("market_type"),
+        "行业路径": company_profile.get("industry_levels"),
+        "主营业务": company_profile.get("main_business"),
+    }
     text = (
         f"本公司 {deps.label}。提名同业。\n"
         f"已有分部：{segs or '未知'}。\n"
         "用 screen_peers 或 search_research 补名单也可以，够了就写 candidates。\n"
     )
+    if any(listing_profile.values()):
+        text += "公司资料：" + json.dumps(listing_profile, ensure_ascii=False) + "\n"
     if deps.briefs_text:
         text += "分部研究笔记（只当业务背景）：\n" + deps.briefs_text + "\n"
     return text
@@ -566,8 +574,8 @@ def _supplement_concepts(facts: dict, briefs_text: str = "") -> list[str]:
     """从公司申万行业及分部名称动态提取选股概念词，避免跨行业硬编码污染。"""
     concepts: list[str] = []
     profile = (facts.get("company_info") or {}).get("profile") or {}
-    sw = str(profile.get("sw_industry") or "")
-    for part in reversed([p.strip() for p in sw.split("/") if p.strip()]):
+    industry = "/".join(profile.get("industry_levels") or [])
+    for part in reversed([part.strip() for part in industry.split("/") if part.strip()]):
         if not _bad_concept(part) and part not in concepts:
             concepts.append(part)
     for line in (briefs_text or "").splitlines():
@@ -671,7 +679,7 @@ def _peek(text: str) -> str:
 
 def _format_pb_peer_ticker(raw_ticker: str, market: str | None) -> str:
     """将提名代码规范化为带市场后缀的标准代码（如 02888.HK、601398.SH、C.US），跳过不支持的市场。"""
-    from valuation.routing import canonical_a_full_code
+    from valuation.shared.markets import canonical_a_full_code
 
     text = str(raw_ticker or "").strip()
     if not text:
@@ -714,12 +722,11 @@ def nominate_pb_peers(
         live_mcp = mcp if mcp is not None else (stack.enter_context(ComeinClient()) if model is None else None)
         search_fn = _mcp_typed_search(live_mcp, calls, log_root) if (live_mcp is not None and log_root is not None) else (lambda *a, **k: [])
         screen_fn = _screen_fn(live_mcp, calls, log_root) if (live_mcp is not None and log_root is not None) else (lambda _c: [])
-        sector = str(facts.get("subsector") or facts.get("sector") or "金融")
         deps = NominateDeps(
             company=str(facts.get("company") or ""),
             ticker=str(facts.get("ticker") or ""),
             facts=facts,
-            briefs_text=f"金融行业分类：{sector}",
+            briefs_text="",
             search=search_fn,
             screen=screen_fn,
             max_searches=2 if live_mcp is not None else 0,
@@ -808,9 +815,9 @@ def run_live_pb_peers(
     ]
     y1 = str(forecast.get("target_fiscal_year") or (years_list[0].get("year") if years_list else "预测首年"))
     operating = {
-        "sector": sec.get("sector"),
-        "subsector": sec.get("subsector"),
-        "market": sec.get("market"),
+        "industry_levels": sec.get("industry_levels") or [],
+        "main_business": sec.get("main_business") or "",
+        "market": sec.get("market_type"),
         "years": years_list,
     }
     cache_path = (runtime_dir(run_dir) / "pb_peer_judgment.json") if run_dir is not None else None

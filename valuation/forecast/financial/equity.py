@@ -12,9 +12,8 @@ from valuation.forecast.financial.schema import compute_bvps
 from valuation.forecast.financial.schema import SCHEMA_VERSION, is_finite_number, tagged_value
 from valuation.shared.io import dump_json
 
-def _payout_ratio(annuals: list[dict[str, Any]], subsector: str = "") -> float:
+def _payout_ratio(annuals: list[dict[str, Any]]) -> float:
     """优先用已披露的历史分派比例；没有历史时给出明示估计，不按子行业套固定答案。"""
-    del subsector
     for row in reversed(annuals or []):
         profit = row.get("common_net_profit_yi")
         if not is_finite_number(profit) or profit <= 0:
@@ -140,7 +139,6 @@ def roll_common_equity_year(
 def _roll_peer_forward_bvps(
     peer: dict[str, Any],
     target_fy: int,
-    subsector: str,
 ) -> dict[str, Any]:
     """用与标的完全相同的普通股权益滚动法估算同业目标财年预测 BVPS。"""
     market = peer.get("market") or {}
@@ -162,7 +160,6 @@ def _roll_peer_forward_bvps(
     blank = {
         "ticker": peer["ticker"],
         "name": peer["name"],
-        "subsector": peer.get("subsector", subsector),
         "price": price,
         "price_date": price_date,
         "actual_period": actual_period,
@@ -184,7 +181,7 @@ def _roll_peer_forward_bvps(
     if share_reference:
         ending_sh = share_reference["shares_m"]
     non_common_ratio, _ = _estimate_non_common_ratio(annuals)
-    payout = _payout_ratio(annuals, subsector)
+    payout = _payout_ratio(annuals)
     equity = float(base["common_equity_yi"])
     rolled = None
     full_common_profit = None
@@ -370,7 +367,6 @@ def build_pb_forecast(
 ) -> dict[str, Any]:
     """根据 pb_inputs.json 与 pb_research.json 生成 pb_forecast.json。"""
     sec = pb_inputs["security"]
-    subsector = sec.get("subsector") or sec["sector"]
     target_fy = int(pb_inputs["target_fiscal_year"])
     forecast_years = [int(y) for y in pb_inputs["forecast_years"]]
     annuals = pb_inputs.get("historical_annual") or []
@@ -401,7 +397,7 @@ def build_pb_forecast(
     bridge = _bridge_components(interim)
 
     non_common_ratio, non_common_basis = _estimate_non_common_ratio(annuals)
-    payout = _payout_ratio(annuals, subsector)
+    payout = _payout_ratio(annuals)
 
     # 提取研究阶段已核实的增量调整（按财年汇总）
     quant_by_fy: dict[int, list[dict[str, Any]]] = {}
@@ -509,7 +505,7 @@ def build_pb_forecast(
                 )
 
     peers_forecast = [
-        _roll_peer_forward_bvps(peer, target_fy, subsector)
+        _roll_peer_forward_bvps(peer, target_fy)
         for peer in (pb_inputs.get("peers") or [])
     ]
 

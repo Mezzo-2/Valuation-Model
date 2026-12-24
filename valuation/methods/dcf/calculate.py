@@ -125,8 +125,6 @@ def validate_inputs(spec, inputs):
         valuation_factor(facts)
     except ValueError as exc:
         errors.append(str(exc))
-    if inputs.get("financial_company") is True:
-        errors.append("金融企业暂不适用本版 FCFF DCF")
     return list(dict.fromkeys(errors))
 
 

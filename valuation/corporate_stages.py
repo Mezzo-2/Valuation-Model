@@ -121,10 +121,7 @@ def _check_financial_inputs(run_dir: Path, state: dict) -> None:
     market = facts["market"]
     limitations = []
     skip = []
-    if facts.get("foreign_financial_sector"):
-        limitations.append("发行人属于金融企业，应进入金融年度研究；普通企业分部流程不适用")
-        skip = STAGES[1:7]
-    elif len(revenue) != len(periods) or any(not number(value) for value in revenue):
+    if len(revenue) != len(periods) or any(not number(value) for value in revenue):
         limitations.append("缺少可用于分部历史回填的年度营业收入")
         skip = STAGES[1:7]
     else:

@@ -10,7 +10,7 @@ from valuation.forecast.financial.income_statement import roll_forecast
 from valuation.methods.pb.calculate import _same_issuer
 from valuation.research.events import _infer_status, merge_events
 from valuation.research.items.runner import run_item
-from valuation.routing import listing_market
+from valuation.shared.markets import listing_market
 
 
 class AnnualModelTests(unittest.TestCase):
@@ -221,14 +221,14 @@ class AnnualModelTests(unittest.TestCase):
         self.assertEqual(result["forecast"]["card"]["gross_margin"]["2026E"], 0.2)
 
     def test_peer_pool_drops_the_same_issuer(self):
-        from valuation.methods.pb.peers import select_peer_candidates
+        from valuation.methods.pb.peers import filter_peer_candidates
 
         pool = [("600030.SH", "中信证券"), ("601688.SH", "华泰证券"), ("06030.HK", "中信证券H")]
-        codes = [code for code, _name in select_peer_candidates("broker", "broker", "600030.SH", candidates=pool)]
+        codes = [code for code, _name in filter_peer_candidates(pool, "600030.SH")]
         self.assertNotIn("600030.SH", codes)
         self.assertNotIn("06030.HK", codes)
         self.assertIn("601688.SH", codes)
-        cross = [code for code, _name in select_peer_candidates("broker", "broker", "06030.HK", candidates=pool)]
+        cross = [code for code, _name in filter_peer_candidates(pool, "06030.HK")]
         self.assertNotIn("600030.SH", cross)
         self.assertIn("601688.SH", cross)
 
@@ -251,7 +251,7 @@ class AnnualModelTests(unittest.TestCase):
             rationale="跨国高ROE银行相对A股国有行存在合理溢价。",
         )
         inputs = {
-            "security": {"company": "汇丰控股", "ticker": "00005.HK", "sector": "bank", "subsector": "bank", "market": "HK"},
+            "security": {"company": "汇丰控股", "ticker": "00005.HK", "market_type": "HK"},
             "peers": [
                 {"ticker": "02388.HK", "name": "中银香港", "forward_pb": 1.15, "roe": 0.12},
                 {"ticker": "02888.HK", "name": "渣打集团", "forward_pb": 1.25, "roe": 0.13},

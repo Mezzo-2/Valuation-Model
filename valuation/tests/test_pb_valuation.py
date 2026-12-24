@@ -20,15 +20,14 @@ from valuation.forecast.financial.financials import (
 )
 from valuation.report.financial import write_pb_dossier, write_pb_snapshot
 from valuation.research.events import run_pb_research
-from valuation.routing import RoutingError, classify_from_detail_row, classify_security
 from valuation.forecast.financial.schema import SCHEMA_VERSION, tagged_value
 from valuation.report.workbook.pb_checks import _ExcelEvaluator, certify_pb_workbook
 from valuation.report.workbook.financial_sheets import (
     PB_SHEET_ORDER,
     build_pb_workbook,
 )
-from valuation.financial_stages import rebuild_pb
-from valuation.shared.io import dump_json
+from valuation.financial_stages import rebuild_pb, run_stage
+from valuation.shared.io import artifacts_dir, dump_json, load_json, runtime_dir
 from valuation.shared.state import load_state, new_state, save_state
 
 
@@ -46,9 +45,8 @@ def _synthetic_inputs_and_forecast() -> tuple[dict, dict, dict]:
             "company": "合成银行",
             "matched_name": "合成银行",
             "market_type": "A",
-            "sector": "bank",
-            "subsector": "joint_stock_bank",
-            "sw_industry": "银行 / 股份制银行",
+            "industry_levels": ["银行", "股份制银行"],
+            "main_business": "商业银行业务",
         },
         "market": {
             "full_code": "600036.SH",
@@ -111,7 +109,7 @@ def _synthetic_inputs_and_forecast() -> tuple[dict, dict, dict]:
         "valuation_date": "2026-12-15",
         "search_window_start": "2025-12-15",
         "target_fiscal_year": 2026,
-        "security": {"ticker": "600036.SH", "company": "合成银行", "sector": "bank"},
+        "security": {"ticker": "600036.SH", "company": "合成银行"},
         "retrieval_status": "ok",
         "retrieval_errors": [],
         "excluded_after_valuation_date_count": 0,
@@ -171,19 +169,19 @@ def _synthetic_inputs_and_forecast() -> tuple[dict, dict, dict]:
         },
         "peers": [
             {
-                "ticker": "601166.SH", "name": "同业甲", "subsector": "joint_stock_bank",
+                "ticker": "601166.SH", "name": "同业甲",
                 "price": 7.0, "price_date": "2026-12-15", "actual_period": "2026Q3",
                 "actual_bvps": 9.5, "target_fiscal_year": 2026, "forward_bvps": 10.0,
                 "roe": 0.10, "eligible": True, "note": "合格同业",
             },
             {
-                "ticker": "601998.SH", "name": "同业乙", "subsector": "joint_stock_bank",
+                "ticker": "601998.SH", "name": "同业乙",
                 "price": 8.0, "price_date": "2026-12-15", "actual_period": "2026Q3",
                 "actual_bvps": 9.6, "target_fiscal_year": 2026, "forward_bvps": 10.0,
                 "roe": 0.11, "eligible": True, "note": "合格同业",
             },
             {
-                "ticker": "000001.SZ", "name": "同业丙", "subsector": "joint_stock_bank",
+                "ticker": "000001.SZ", "name": "同业丙",
                 "price": 9.0, "price_date": "2026-12-15", "actual_period": "2026Q3",
                 "actual_bvps": 9.8, "target_fiscal_year": 2026, "forward_bvps": 10.0,
                 "roe": 0.12, "eligible": True, "note": "合格同业",
@@ -312,68 +310,40 @@ class PbNormalizationAndRoutingTests(unittest.TestCase):
         self.assertEqual(parsed["2026"]["institution_count"], 1)
         self.assertAlmostEqual(parsed["2026"]["parent_net_profit_median_yi"], 1550.0, places=2)
 
-    def test_routing_classification_rules(self):
-        bank = classify_from_detail_row(
-            {"standardized_info": {"stockFullCode": "600036.SH", "stockShortName": "招商银行"},
-             "industry_concepts": {"sw_level1": "银行", "sw_level2": "股份制银行"}},
-            ticker="600036.SH", company="招商银行",
-        )
-        self.assertEqual((bank["business_type"], bank["industry"]["subsector"]), ("financial", "joint_stock_bank"))
-
-        life = classify_from_detail_row(
-            {"standardized_info": {"stockFullCode": "601628.SH", "stockShortName": "中国人寿"},
-             "industry_concepts": {"sw_level1": "非银金融", "sw_level2": "保险"}},
-            ticker="601628.SH", company="中国人寿",
-        )
-        self.assertEqual((life["business_type"], life["industry"]["subsector"]), ("financial", "life_insurance"))
-
-        pingan = classify_from_detail_row(
-            {"standardized_info": {"stockFullCode": "601318.SH", "stockShortName": "中国平安"},
-             "industry_concepts": {"sw_level1": "非银金融", "sw_level2": "保险"}},
-            ticker="601318.SH", company="中国平安",
-        )
-        self.assertEqual((pingan["business_type"], pingan["industry"]["subsector"]), ("financial", "comprehensive_insurance"))
-
-        broker = classify_from_detail_row(
-            {"standardized_info": {"stockFullCode": "600030.SH", "stockShortName": "中信证券"},
-             "industry_concepts": {"sw_level1": "非银金融", "sw_level2": "证券"}},
-            ticker="600030.SH", company="中信证券",
-        )
-        self.assertEqual((broker["business_type"], broker["industry"]["subsector"]), ("financial", "broker"))
-
-        ambiguous = classify_from_detail_row(
-            {"standardized_info": {"stockFullCode": "600001.SH", "stockShortName": "某金控"},
-             "industry_concepts": {"sw_level1": "非银金融", "sw_level2": "多元金融"}},
-            ticker="600001.SH", company="某金控",
-        )
-        self.assertEqual(ambiguous["business_type"], "pending")
-        self.assertIsNotNone(ambiguous["industry"]["classification_gap"])
-
-        luxshare = classify_from_detail_row(
-            {"standardized_info": {"stockFullCode": "002475.SZ", "stockShortName": "立讯精密"},
-             "industry_concepts": {"sw_level1": "电子", "sw_level2": "消费电子"}},
-            ticker="002475.SZ", company="立讯精密",
-        )
-        self.assertEqual(luxshare["business_type"], "corporate")
-
-        from unittest.mock import patch
-        tencent = {"data": [{"standardized_info": {"stock_full_code": "00700.HK"},
-                             "industry_concepts": {"level1_industry": "资讯科技", "level2_industry": "互联网"}}]}
-        hsbc = {"data": [{"standardized_info": {"stock_full_code": "00005.HK"},
-                          "industry_concepts": {"level1_industry": "金融业", "level2_industry": "银行"}}]}
-        with patch("valuation.comein.comein.ComeinClient") as client:
-            client.return_value.__enter__.return_value.stock_details.return_value = tencent
-            hk = classify_security("00700.HK", "腾讯控股")
-            client.return_value.__enter__.return_value.stock_details.return_value = hsbc
-            bank_hk = classify_security("00005.HK", "汇丰控股")
-        self.assertEqual(hk["business_type"], "corporate")
-        self.assertEqual(bank_hk["business_type"], "financial")
-        self.assertEqual(bank_hk["industry"]["sector"], "bank")
-        with self.assertRaises(RoutingError):
-            classify_security("600036.SH", "招商银行", declared_market="HK")
-
-
 class PbWorkbookAndWorkflowTests(unittest.TestCase):
+    def test_peer_stage_and_rebuild_use_only_model_core(self):
+        inputs, research, forecast = _synthetic_inputs_and_forecast()
+        rejected = {**forecast["peers"][0], "ticker": "601288.SH", "name": "淘汰候选"}
+        selected = {peer["ticker"]: f"入选理由：{peer['name']}" for peer in forecast["peers"]}
+        judgment = {
+            "core": [{"ticker": ticker, "note": note} for ticker, note in selected.items()],
+            "value": 0.85,
+            "basis": "核心同业业务可比",
+        }
+        forecast["peers"].append(rejected)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, data in (("inputs", inputs), ("research", research), ("forecast", forecast)):
+                dump_json(root / f"pb_{name}.json", data)
+            state = new_state("peers", ticker="600036.SH", company="合成银行", route="finance")
+            with patch("valuation.methods.pe.peer_valuation.peer_agent.run_live_pb_peers", return_value=judgment):
+                run_stage("peer_valuation", root, state)
+            priced = load_json(root / "pb_forecast.json")
+            self.assertEqual({peer["ticker"]: peer["note"] for peer in priced["peers"]}, selected)
+            self.assertEqual(load_json(root / "pb_results.json")["peers"]["core_count"], 3)
+
+            priced["peers"].append(rejected)
+            dump_json(root / "pb_forecast.json", priced)
+            dump_json(runtime_dir(root) / "pb_peer_judgment.json", judgment)
+            self.assertEqual(rebuild_pb(root, state), 0)
+            results = load_json(root / "pb_results.json")
+            self.assertEqual({peer["ticker"]: peer["note"] for peer in results["peers"]["candidates"]}, selected)
+            cert = load_json(artifacts_dir(root) / "certify.json")
+            self.assertTrue(cert["pass"])
+            for stat in ("核心池均值", "核心池中位数"):
+                check = cert["recalc_checks"][stat]
+                self.assertAlmostEqual(check["excel_eval"], check["python"])
+
     def test_workbook_build_certify_recalc_and_edit_propagation(self):
         inputs, research, forecast = _synthetic_inputs_and_forecast()
         forecast["yearly_forecast"]["2026"]["common_dividends_yi"]["basis"] = "已核对分红公告及其权益确认期间。" * 5
@@ -425,11 +395,11 @@ class PbWorkbookAndWorkflowTests(unittest.TestCase):
             batch_dir = Path(tmp).resolve()
             run_dir = batch_dir / "runs" / "600036.SH"
             run_dir.mkdir(parents=True)
-            dump_json(run_dir / "route_evidence.json", {"business_type": "financial"})
+            dump_json(run_dir / "route_evidence.json", {"route": "finance"})
             dump_json(run_dir / "pb_inputs.json", inputs)
             dump_json(run_dir / "pb_research.json", research)
             dump_json(run_dir / "pb_forecast.json", forecast)
-            state = new_state("test_pb", ticker="600036.SH", company="合成银行", dcf_enabled=False, business_type="financial")
+            state = new_state("test_pb", ticker="600036.SH", company="合成银行", dcf_enabled=False, route="finance")
             state["completed"] = ["route", "collect", "research", "forecast"]
             save_state(run_dir, state)
 

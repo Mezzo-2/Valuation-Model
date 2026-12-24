@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
+from valuation.shared.markets import stock_listing_key
+
 YUAN_PER_YI = 100_000_000.0
 
 PROFILE_LABELS = (
     ("short_name", "公司简称"),
-    ("ticker", "A股代码"),
-    ("sw_industry", "申万行业"),
+    ("ticker", "证券代码"),
+    ("industry_levels", "行业"),
     ("main_business", "主营业务"),
     ("legal_representative", "法定代表人"),
 )
@@ -40,29 +42,14 @@ def build_company_info(
     ticker: str,
     company: str,
 ) -> dict[str, Any]:
-    detail = _first_row(details)
-    quote = _first_row(price)
+    detail = match_stock_row(details, ticker)
+    quote = match_stock_row(price, ticker)
     quote_std = _block(quote, "standardized_info")
-    std = _block(detail, "standardized_info") or quote_std
-    industry = _block(detail, "industry_concepts")
-    profile = _block(detail, "business_profile")
-    management = _block(detail, "management")
     regular = _block(quote, "regular_market")
     change = _block(quote, "period_change")
     mcap = _block(quote, "market_value") or _block(detail, "market_value")
 
-    out_profile = _omit(
-        {
-            "short_name": _text(std.get("stock_short_name") or std.get("stockShortName") or company),
-            "ticker": _text(std.get("stock_code") or std.get("stockCode") or ticker),
-            "full_code": _text(std.get("stock_full_code") or std.get("stockFullCode")),
-            "sw_industry": _sw_industry(industry),
-            "main_business": _text(profile.get("main_business") or profile.get("mainBusiness")),
-            "legal_representative": _text(
-                management.get("legal_representative") or management.get("legalRepresentative")
-            ),
-        }
-    )
+    out_profile = _omit(stock_profile(detail, ticker=ticker, company=company, quote_std=quote_std))
     out_market = _omit(
         {
             "price": _plain(regular.get("latestPrice") or regular.get("latest_price")),
@@ -103,6 +90,8 @@ def profile_rows(info: dict[str, Any]) -> list[tuple[str, str]]:
     rows: list[tuple[str, str]] = []
     for key, label in PROFILE_LABELS:
         value = profile.get(key)
+        if key == "industry_levels":
+            value = " / ".join(value or [])
         if value in (None, ""):
             continue
         rows.append((label, str(value)))
@@ -122,24 +111,67 @@ def market_rows(info: dict[str, Any], *, show_missing: bool = False) -> list[tup
     return rows
 
 
-def _sw_industry(block: dict[str, Any]) -> str:
-    parts = [
-        _text(block.get("level1_industry") or block.get("level1Industry")),
-        _text(block.get("level2_industry") or block.get("level2Industry")),
-        _text(block.get("level3_industry") or block.get("level3Industry")),
+def stock_profile(
+    detail: dict[str, Any],
+    *,
+    ticker: str,
+    company: str,
+    quote_std: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    std = _block(detail, "standardized_info") or quote_std or detail
+    industry = _block(detail, "industry_concepts")
+    profile = _block(detail, "business_profile")
+    management = _block(detail, "management")
+    return {
+        "short_name": _field(std, "stock_short_name", "stockShortName") or company,
+        "ticker": _field(std, "stock_code", "stockCode") or ticker,
+        "full_code": _field(std, "stock_full_code", "stockFullCode"),
+        "industry_levels": _industry_levels(industry),
+        "main_business": _field(profile, "main_business", "mainBusiness"),
+        "legal_representative": _field(management, "legal_representative", "legalRepresentative"),
+    }
+
+
+def _industry_levels(block: dict[str, Any]) -> list[str]:
+    levels = [
+        value for idx, ordinal in enumerate(("first", "second", "third"), start=1)
+        if (value := _field(block, f"level{idx}_industry", f"level{idx}Industry",
+                            f"sw_level{idx}", f"swLevel{idx}", f"sw_{ordinal}"))
     ]
-    return " / ".join(part for part in parts if part)
+    joined = _field(block, "sw_industry", "swIndustry")
+    return levels or ([joined] if joined else [])
 
 
-def _first_row(raw: Any) -> dict[str, Any]:
-    if not isinstance(raw, dict):
-        return {}
-    data = raw.get("data")
-    if isinstance(data, list) and data and isinstance(data[0], dict):
-        return data[0]
-    if isinstance(data, dict):
-        return data
-    return {}
+def match_stock_row(raw: Any, ticker: str) -> dict[str, Any]:
+    """匹配同一上市证券。完整代码优先于简称代码。"""
+    if isinstance(raw, dict):
+        for key in ("data", "stocks", "items", "result"):
+            if isinstance(raw.get(key), (list, dict)):
+                raw = raw[key]
+                break
+    rows = raw if isinstance(raw, list) else [raw]
+    target = stock_listing_key(ticker)
+    short_match = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        std = _block(row, "standardized_info")
+        full = _field(std, "stock_full_code", "stockFullCode") or _field(row, "stock_full_code", "stockFullCode")
+        if full:
+            if stock_listing_key(full) == target:
+                return row
+        else:
+            code = _field(std, "stock_code", "stockCode") or _field(row, "stock_code", "stockCode")
+            if code and stock_listing_key(code) == target:
+                short_match = row
+    return short_match
+
+
+def _field(row: dict[str, Any], *keys: str) -> str:
+    for key in keys:
+        if value := _text(row.get(key)):
+            return value
+    return ""
 
 
 def _block(row: dict[str, Any], key: str) -> dict[str, Any]:
@@ -184,4 +216,4 @@ def _yi(value: Any) -> float | None:
 
 
 def _omit(raw: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in raw.items() if value not in (None, "")}
+    return {key: value for key, value in raw.items() if value not in (None, "", [])}

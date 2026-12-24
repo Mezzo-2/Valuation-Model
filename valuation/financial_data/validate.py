@@ -83,9 +83,8 @@ def _has_common_equity(row: dict) -> bool:
     )
 
 
-def financial_questions(annuals, interim, sector=None, years=None, *, needs=None):
+def financial_questions(annuals, interim, years=None, *, needs=None):
     """按用途和期间判断缺口。行业标签不生成必查明细。"""
-    del sector
     tasks = defaultdict(dict)
     annual_rows = [row for row in (annuals or []) if isinstance(row, dict)]
     years = list(years or [row.get("fiscal_year") for row in annual_rows if row.get("fiscal_year")])

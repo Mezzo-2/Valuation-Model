@@ -52,7 +52,7 @@ class DefaultCaseTests(unittest.TestCase):
         expected = {
             "A": set((
                 "农林牧渔 基础化工 钢铁 有色金属 电子 汽车 家用电器 食品饮料 纺织服饰 轻工制造 "
-                "医药生物 公用事业 交通运输 房地产 商贸零售 社会服务 银行 非银金融 综合 建筑材料 "
+                "医药生物 公用事业 交通运输 房地产 商贸零售 社会服务 非银金融 综合 建筑材料 "
                 "建筑装饰 电力设备 机械设备 国防军工 计算机 传媒 通信 煤炭 石油石化 环保 美容护理"
             ).split()),
             "HK": set((
@@ -70,10 +70,9 @@ class DefaultCaseTests(unittest.TestCase):
                 limit = {("A", "非银金融"): 2, ("HK", "金融业"): 3}.get((market, industry), 1)
                 self.assertLessEqual(count, limit, (market, industry))
 
-    def test_financial_subsectors_and_accounting_pairs(self):
+    def test_financial_and_accounting_pairs(self):
         cases = {case["ticker"]: case for case in batch.load_cases(batch.DEFAULT_CASES)}
         for a, h in [
-            ("600036", "hk00005"),  # 银行
             ("601318", "hk01299"),  # 保险
             ("600030", "hk06030"),  # 券商
             ("600938", "hk00883"),  # 油气
@@ -220,7 +219,7 @@ if __name__ == "__main__":
         from valuation import workflow as pipeline
 
         with patch.object(pipeline, "_advance", simulated_valuation), patch(
-            "valuation.routing.classify_security", return_value={"business_type": "corporate", "industry": {}}
+            "valuation.routing.classify_security", return_value={"route": "corporate", "reason": "合成估值流程"}
         ):
             from valuation.cli import main
             raise SystemExit(main(sys.argv[2:]))

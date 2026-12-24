@@ -154,7 +154,6 @@ def _evaluate_peers(
         evaluated.append({
             "ticker": ticker,
             "name": peer.get("name", ""),
-            "subsector": peer.get("subsector", ""),
             "price": float(price) if is_finite_number(price) else None,
             "price_date": peer.get("price_date") or str(inp_market.get("valuation_date") or ""),
             "actual_period": peer.get("actual_period", ""),

@@ -16,7 +16,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from valuation.report.workbook import PB_SHEET_ORDER
 from valuation.report.sources import display_line, readable, source_names
-from valuation.forecast.financial.schema import SUBSECTOR_LABELS, extract_tagged, is_finite_number
+from valuation.forecast.financial.schema import extract_tagged, is_finite_number
 from valuation.methods.pb.calculate import trading_multiple_basis
 from valuation.shared.excel_style import (
     AMT_FMT,
@@ -1003,14 +1003,12 @@ def _build_summary_sheet(
 
     write_page_title(ws, f"{company}（{sec['canonical_code']}）", 11)
 
-    subsector = SUBSECTOR_LABELS.get(sec.get("subsector", ""), sec.get("subsector", ""))
-    industry_labels = (sec.get("sw_industry") or "").split(" / ") + [subsector]
-    industry = " / ".join(dict.fromkeys(label for label in industry_labels if label)) or "-"
+    industry = " / ".join(sec.get("industry_levels") or []) or "-"
     profile = (
         ("估值方法", "P/B"),
         ("目标财年", f"{target_fy}E"),
         ("财务单位", _reporting_unit(inputs)),
-        ("申万行业 / 子类", industry),
+        ("行业", industry),
     )
     legend = (
         ("蓝字", INPUT_BLUE, "手动输入"),
